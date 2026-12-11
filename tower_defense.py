@@ -2,8 +2,12 @@ import json
 import math
 import os
 import random
+import threading
 import time
 import tkinter as tk
+import urllib.request
+import webbrowser
+from tkinter import messagebox
 from PIL import Image, ImageDraw, ImageTk
 
 from audio import RetroAudio
@@ -41,6 +45,11 @@ from game_defs import (
     TILE,
     TOWER_DEFS,
 )
+
+
+APP_VERSION = "v1.0.0"
+UPDATE_API_URL = "https://api.github.com/repos/Jenggo-commit/tower-deff/releases/latest"
+UPDATE_PAGE_URL = "https://github.com/Jenggo-commit/tower-deff/releases/latest"
 
 
 class DihDefenseApp:
@@ -90,6 +99,46 @@ class DihDefenseApp:
         self._build_game_ui()
         self.show_menu()
         self._tick()
+        self.root.after(1200, self._check_for_updates)
+
+    def _check_for_updates(self):
+        """Check GitHub in the background so startup remains responsive."""
+        def fetch_latest():
+            try:
+                request = urllib.request.Request(
+                    UPDATE_API_URL,
+                    headers={"User-Agent": "DIH-Defense-Update-Checker"},
+                )
+                with urllib.request.urlopen(request, timeout=4) as response:
+                    data = json.loads(response.read().decode("utf-8"))
+                latest = str(data.get("tag_name", "")).strip()
+                if latest and self._version_key(latest) > self._version_key(APP_VERSION):
+                    self.root.after(0, lambda: self._show_update_popup(latest))
+            except Exception:
+                # Updating is optional; an offline player should never see an error.
+                pass
+
+        threading.Thread(target=fetch_latest, daemon=True).start()
+
+    @staticmethod
+    def _version_key(version):
+        numbers = []
+        for part in version.lstrip("vV").split("."):
+            digits = "".join(char for char in part if char.isdigit())
+            numbers.append(int(digits or 0))
+        return tuple((numbers + [0, 0, 0])[:3])
+
+    def _show_update_popup(self, latest_version):
+        if not self.root.winfo_exists():
+            return
+        should_open = messagebox.askyesno(
+            "DIH Defense update available",
+            f"A newer version ({latest_version}) is available.\n\n"
+            "Open the download page now?",
+            parent=self.root,
+        )
+        if should_open:
+            webbrowser.open(UPDATE_PAGE_URL)
 
     def _on_close(self):
         self.audio.stop_bgm()
