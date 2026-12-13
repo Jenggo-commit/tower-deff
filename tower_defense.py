@@ -1347,6 +1347,7 @@ class DihDefenseApp:
         self.hero = {
             "type": self.selected_hero,
             "x": max(TILE / 2, hx - TILE), "y": hy,
+            "tx": max(TILE / 2, hx - TILE), "ty": hy,
             "level": 1, "xp": 0, "xp_next": 60,
             "damage": hdef["damage"], "range": hdef["range"], "range_sq": hdef["range"] ** 2,
             "fire_rate": hdef["fire_rate"], "cooldown": 0.0,
@@ -1381,6 +1382,7 @@ class DihDefenseApp:
         self.hero = {
             "type": self.selected_hero,
             "x": max(TILE / 2, hx - TILE), "y": hy,
+            "tx": max(TILE / 2, hx - TILE), "ty": hy,
             "level": 1, "xp": 0, "xp_next": 60,
             "damage": hdef["damage"], "range": hdef["range"], "range_sq": hdef["range"] ** 2,
             "fire_rate": hdef["fire_rate"], "cooldown": 0.0,
@@ -2062,6 +2064,8 @@ class DihDefenseApp:
                 return
             self.hero["x"] = col * TILE + TILE / 2
             self.hero["y"] = row * TILE + TILE / 2
+            self.hero["tx"] = self.hero["x"]
+            self.hero["ty"] = self.hero["y"]
             self.hero["move_cd"] = 0.0 if self.test_mode else 4.0
             self.moving_hero = False
             self._spawn_particles(self.hero["x"], self.hero["y"], HERO_DEFS[self.hero["type"]]["color"], 10)
