@@ -2636,17 +2636,17 @@ class DihDefenseApp:
                 active_proj.append(p)
         self.projectiles = active_proj
 
-        self.effects = [ef for ef in self.effects if (ef.__setitem__("life", ef["life"] - sim_dt) or True) and ef["life"] > 0]
+        self.effects = [ef for ef in self.effects if (ef.__setitem__("life", ef["life"] - sim_dt) or True) and ef["life"] > 0][-30:]
         for pt in self.particles:
             pt["x"] += pt["vx"] * sim_dt
             pt["y"] += pt["vy"] * sim_dt
             pt["life"] -= sim_dt
-        self.particles = [pt for pt in self.particles if pt["life"] > 0]
+        self.particles = [pt for pt in self.particles if pt["life"] > 0][-40:]
 
         for ft in self.floating_texts:
             ft["y"] -= 24 * sim_dt
             ft["life"] -= sim_dt
-        self.floating_texts = [ft for ft in self.floating_texts if ft["life"] > 0]
+        self.floating_texts = [ft for ft in self.floating_texts if ft["life"] > 0][-20:]
 
         if self.wave_active and not self.spawn_queue and not self.enemies:
             self.wave_active = False
@@ -3020,7 +3020,8 @@ class DihDefenseApp:
         else:
             self._update(dt)
             self._draw()
-            self.root.after(16, self._tick)
+            elapsed_ms = int((time.perf_counter() - now) * 1000)
+            self.root.after(max(4, 22 - elapsed_ms), self._tick)
 
 
 if __name__ == "__main__":
