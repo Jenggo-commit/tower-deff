@@ -17,6 +17,7 @@ class RetroAudio:
     def __init__(self):
         self.sfx_muted = False
         self.bgm_muted = False
+        self.bgm_volume = 100
         self.current_bgm = None
         self._last_played = {}
         self._mci = None
@@ -61,6 +62,12 @@ class RetroAudio:
         if os.path.exists(path) and self._mci:
             self._mci_cmd(f'open "{path}" type waveaudio alias bgm')
             self._mci_cmd("play bgm repeat")
+            self._mci_cmd(f"setaudio bgm volume to {self.bgm_volume * 10}")
+
+    def set_bgm_volume(self, vol: int):
+        self.bgm_volume = max(0, min(100, int(vol)))
+        if self._mci and not self.bgm_muted:
+            self._mci_cmd(f"setaudio bgm volume to {self.bgm_volume * 10}")
 
     def stop_bgm(self):
         self._mci_cmd("stop bgm")

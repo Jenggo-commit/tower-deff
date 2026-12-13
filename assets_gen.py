@@ -644,6 +644,71 @@ def generate_all():
         save_ice_variant(f"enemy_{ename}_0")
         save_ice_variant(f"enemy_{ename}_1")
 
+    # --- 4b-hero. Hero / Commander Sprites (2 frames each) ---
+    pal_pal = {"o": (26, 28, 44, 255), "g": (255, 205, 117, 255), "s": (192, 203, 220, 255), "r": (177, 62, 83, 255), "w": (255, 255, 255, 255), "b": (65, 166, 246, 255)}
+    pal_0 = [
+        ".....oooooo.....",
+        "....oggggggo....",
+        "...ogwwwwwwgo...",
+        "...ogobbbobgo...",
+        "..oorggggggroo..",
+        ".orrggssssggrro.",
+        ".orrgssssssgrro.",
+        "....oggggggo....",
+        "....osssssso....",
+        "....oss..sso....",
+        "....ooo..ooo....",
+        "................",
+    ]
+    pal_1 = [
+        "................",
+        ".....oooooo.....",
+        "....oggggggo....",
+        "...ogwwwwwwgo...",
+        "...ogobbbobgo...",
+        ".ooorggggggrooo.",
+        "orrrggssssggrrro",
+        "....oggggggo....",
+        "....osssssso....",
+        ".....oss.sso....",
+        ".....ooo.ooo....",
+        "................",
+    ]
+    save_pixel_art("hero_paladin_0", pal_0 + ["."*16]*4, pal_pal, 42)
+    save_pixel_art("hero_paladin_1", pal_1 + ["."*16]*4, pal_pal, 42)
+
+    ran_pal = {"o": (26, 28, 44, 255), "e": (56, 183, 100, 255), "l": (167, 240, 112, 255), "c": (115, 239, 247, 255), "w": (162, 102, 70, 255), "d": (26, 84, 46, 255)}
+    ran_0 = [
+        ".....oooooo.....",
+        "....oeeeeeeo....",
+        "...oelllllleo...",
+        "...oeocccocoe...",
+        "..ooweeeeeewoo..",
+        ".ocwoeeeeeeowco.",
+        ".ocwoeddddeowco.",
+        "....oeeeeeeo....",
+        "....oddddddo....",
+        "....odd..ddo....",
+        "....ooo..ooo....",
+        "................",
+    ]
+    ran_1 = [
+        "................",
+        ".....oooooo.....",
+        "....oeeeeeeo....",
+        "...oelllllleo...",
+        "...oeocccocoe...",
+        ".oooweeeeeewooo.",
+        "occwoeddddeowcco",
+        "....oeeeeeeo....",
+        "....oddddddo....",
+        ".....odd.ddo....",
+        ".....ooo.ooo....",
+        "................",
+    ]
+    save_pixel_art("hero_ranger_0", ran_0 + ["."*16]*4, ran_pal, 42)
+    save_pixel_art("hero_ranger_1", ran_1 + ["."*16]*4, ran_pal, 42)
+
     # --- 4c. Optional CRT Scanline Overlay (960x576) ---
     crt = Image.new("RGBA", (960, 576), (0, 0, 0, 0))
     cpx = crt.load()

@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from audio import RetroAudio
 from game_defs import (
+    ACHIEVEMENT_DEFS,
     ASSETS_DIR,
     BOSS_NAMES,
     CANVAS_H,
@@ -19,9 +20,13 @@ from game_defs import (
     COLS,
     ENEMY_DEFS,
     EVO_DEFS,
+    FONT_ACTION,
     FONT_BTN,
+    FONT_HERO,
     FONT_HUD,
+    FONT_SMALL,
     FONT_TITLE,
+    HERO_DEFS,
     MEDAL_STARS,
     MUTATOR_DEFS,
     PAL_BG,
@@ -65,6 +70,13 @@ class DihDefenseApp:
         self.best_score = 0
         self.medals = {}       # stage_id str -> "GOLD" | "SILVER" | "BRONZE"
         self.achievements = []
+        self.stats = {
+            "total_kills": 0,
+            "bosses_slain": 0,
+            "evolutions_unlocked": 0,
+            "perfect_waves": 0,
+            "mutator_clears": 0,
+        }
         self.perks = set()
         self.mutators = set()
         self.custom_map = None
@@ -77,10 +89,14 @@ class DihDefenseApp:
 
         self.screen = "menu"
         self.selected_stage_idx = 0
+        self.selected_hero = "paladin"
+        self.moving_hero = False
         self.endless_mode = False
         self.test_mode = False
         self.test_start_wave = 1
         self.crt_enabled = False
+        self.settings_win = None
+        self._settings_was_paused = False
 
         self.hud_dirty = False
         self.bg_photo = None
@@ -153,9 +169,13 @@ class DihDefenseApp:
                     self.best_score = int(data.get("best_score", 0))
                     self.medals = data.get("medals", {})
                     self.achievements = data.get("achievements", [])
+                    loaded_stats = data.get("stats", {})
+                    for k in self.stats:
+                        self.stats[k] = int(loaded_stats.get(k, 0))
                     self.perks = set(data.get("perks", []))
                     self.custom_map = data.get("custom_map", None)
                     self.saved_run = data.get("saved_run", None)
+                    self.audio.set_bgm_volume(int(data.get("bgm_volume", 100)))
             except Exception:
                 pass
 
@@ -167,8 +187,10 @@ class DihDefenseApp:
                     "best_score": self.best_score,
                     "medals": self.medals,
                     "achievements": self.achievements,
+                    "stats": self.stats,
                     "perks": sorted(self.perks),
                     "custom_map": self.custom_map,
+                    "bgm_volume": self.audio.bgm_volume,
                     "saved_run": self.saved_run,
                 }, f)
         except Exception:
@@ -211,6 +233,10 @@ class DihDefenseApp:
                 sprite_names.append(f"enemy_{ename}_{f_idx}")
                 sprite_names.append(f"enemy_{ename}_{f_idx}_ice")
 
+        for hname in HERO_DEFS:
+            for f_idx in (0, 1):
+                sprite_names.append(f"hero_{hname}_{f_idx}")
+
         for name in sprite_names:
             path = os.path.join(ASSETS_DIR, f"{name}.png")
             if os.path.exists(path):
@@ -230,14 +256,6 @@ class DihDefenseApp:
         self.menu_canvas.pack(fill=tk.BOTH, expand=True)
         if self.menu_bg_photo:
             self.menu_canvas.create_image(0, 0, image=self.menu_bg_photo, anchor="nw", tags="mbg")
-        self.menu_canvas.create_rectangle(338, 44, 900, 562, fill="#081426", outline="#9db5bf", width=3, tags="mframe")
-        self.menu_canvas.create_rectangle(346, 52, 892, 554, fill="#16304b", outline="#385d73", width=5, tags="mframe")
-        self.menu_canvas.create_rectangle(354, 60, 884, 546, outline="#d0a84e", width=1, tags="mframe")
-        for x in (358, 872):
-            self.menu_canvas.create_rectangle(x, 70, x + 8, 124, fill="#d0a84e", outline="#071326", tags="mframe")
-            self.menu_canvas.create_rectangle(x, 474, x + 8, 528, fill="#d0a84e", outline="#071326", tags="mframe")
-        for bx, by in ((350, 56), (880, 56), (350, 546), (880, 546)):
-            self.menu_canvas.create_oval(bx, by, bx + 10, by + 10, fill="#d0a84e", outline="#071326", tags="mframe")
 
         random.seed(95)
         self.menu_stars = [
@@ -254,143 +272,113 @@ class DihDefenseApp:
             for i, mt in enumerate(march_types)
         ]
 
-        box = tk.Frame(self.menu_canvas, bg="#16304b", relief=tk.RIDGE, bd=5, padx=20, pady=12)
-        self.menu_box_window = self.menu_canvas.create_window(mw // 2, mh // 2 - 22, window=box, anchor="center")
+        menu_card = "#18233c"
+        menu_well = "#0c1324"
+        menu_btn = "#243356"
 
-        title_wrap = tk.Frame(box, bg="#081426", relief=tk.SUNKEN, bd=3, padx=14, pady=6)
+        box = tk.Frame(self.menu_canvas, bg=menu_card, relief=tk.RIDGE, bd=4, padx=18, pady=12)
+        self.menu_box_window = self.menu_canvas.create_window(mw // 2, mh // 2 - 20, window=box, anchor="center")
+
+        title_wrap = tk.Frame(box, bg=menu_well, relief=tk.SUNKEN, bd=2, padx=14, pady=6)
         title_wrap.pack(fill=tk.X, pady=(0, 6))
-        tk.Label(title_wrap, text="DIH DEFENSE 1995", fg="#ffd27a", bg=PAL_DARK, font=("Consolas", 25, "bold")).pack()
-        tk.Label(title_wrap, text="16-BIT BASTION EDITION  •  TOWER DEFENSE", fg=PAL_CYAN, bg=PAL_DARK, font=("Consolas", 9, "bold")).pack()
+        tk.Label(title_wrap, text="DIH DEFENSE 1995", fg=PAL_GOLD, bg=menu_well, font=FONT_HERO).pack()
+        tk.Label(title_wrap, text="16-BIT BASTION EDITION  •  TOWER DEFENSE", fg=PAL_CYAN, bg=menu_well, font=FONT_TITLE).pack()
 
-        self.lbl_menu_hi = tk.Label(box, text="", fg=PAL_LIME, bg=PAL_DARK, font=FONT_HUD, padx=12, pady=4, relief=tk.SUNKEN, bd=2)
+        self.lbl_menu_hi = tk.Label(box, text="", fg=PAL_LIME, bg=menu_well, font=FONT_HUD, padx=12, pady=5, relief=tk.SUNKEN, bd=2)
         self.lbl_menu_hi.pack(fill=tk.X, pady=(0, 8))
 
-        stg_frame = tk.LabelFrame(box, text=" SELECT STAGE ", bg="#16304b", fg=PAL_GOLD, font=FONT_TITLE, padx=8, pady=5, relief=tk.RIDGE, bd=2)
+        stg_frame = tk.LabelFrame(box, text=" SELECT STAGE ", bg=menu_card, fg=PAL_GOLD, font=FONT_TITLE, padx=8, pady=5, relief=tk.RIDGE, bd=2)
         stg_frame.pack(fill=tk.X, pady=(0, 6))
 
         self.stage_buttons = []
         for idx, stg in enumerate(STAGES):
             btn = tk.Button(
                 stg_frame, text="", image=self.stage_previews[idx], compound=tk.RIGHT,
-                bg="#10283f", fg=PAL_TEXT, activebackground="#1c5d86", activeforeground="#ffffff",
-                font=("Consolas", 9, "bold"), relief=tk.GROOVE, bd=2, anchor="w", justify=tk.LEFT, padx=8, pady=3,
+                bg=menu_well, fg=PAL_TEXT, activebackground="#2e4d8f", activeforeground="#ffffff",
+                font=FONT_BTN, relief=tk.GROOVE, bd=2, anchor="w", justify=tk.LEFT, padx=10, pady=4,
                 command=lambda i=idx: self._select_stage(i)
             )
             btn.pack(fill=tk.X, pady=2)
             self.stage_buttons.append(btn)
 
-        opt_frame = tk.LabelFrame(box, text=" MODE, AUDIO & TESTING ", bg="#16304b", fg=PAL_GOLD, font=FONT_TITLE, padx=8, pady=5, relief=tk.RIDGE, bd=2)
+        opt_frame = tk.LabelFrame(box, text=" MODE, AUDIO & CUSTOMIZE ", bg=menu_card, fg=PAL_GOLD, font=FONT_TITLE, padx=8, pady=6, relief=tk.RIDGE, bd=2)
         opt_frame.pack(fill=tk.X, pady=(0, 8))
 
-        row1 = tk.Frame(opt_frame, bg=PAL_PANEL)
-        row1.pack(fill=tk.X, pady=2)
+        row1 = tk.Frame(opt_frame, bg=menu_card)
+        row1.pack(fill=tk.X, pady=(0, 4))
 
-        self.btn_mode_endless = tk.Button(row1, text="MODE: STAGE", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
+        self.btn_mode_endless = tk.Button(row1, text="MODE: STAGE", bg=menu_btn, fg=PAL_TEXT, font=FONT_BTN,
                                           relief=tk.RAISED, bd=2, padx=8, pady=3, command=self._toggle_menu_endless)
-        self.btn_mode_endless.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_mode_endless.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_test_mode = tk.Button(row1, text="TEST: OFF", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
+        self.btn_test_mode = tk.Button(row1, text="TEST: OFF", bg=menu_btn, fg=PAL_TEXT, font=FONT_BTN,
                                        relief=tk.RAISED, bd=2, padx=8, pady=3, command=self._toggle_test_mode)
-        self.btn_test_mode.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_test_mode.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_start_wave = tk.Button(row1, text="START W:1", bg="#333c57", fg=PAL_GOLD, font=FONT_BTN,
+        self.btn_start_wave = tk.Button(row1, text="START W:1", bg=menu_btn, fg=PAL_GOLD, font=FONT_BTN,
                                         relief=tk.RAISED, bd=2, padx=8, pady=3, command=self._cycle_start_wave)
-        self.btn_start_wave.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_start_wave.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_menu_bgm = tk.Button(row1, text="BGM:ON", bg="#333c57", fg=PAL_CYAN, font=FONT_BTN,
+        self.btn_menu_bgm = tk.Button(row1, text="BGM:ON", bg=menu_btn, fg=PAL_CYAN, font=FONT_BTN,
                                       relief=tk.RAISED, bd=2, padx=8, pady=3, command=self.toggle_bgm)
-        self.btn_menu_bgm.pack(side=tk.LEFT)
+        self.btn_menu_bgm.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        row2 = tk.Frame(opt_frame, bg=PAL_PANEL)
-        row2.pack(fill=tk.X, pady=(4, 0))
+        self.btn_menu_hero = tk.Button(row1, text="HERO: PALADIN", bg=menu_btn, fg=PAL_GOLD, font=FONT_BTN,
+                                       relief=tk.RAISED, bd=2, padx=8, pady=3, command=self._toggle_menu_hero)
+        self.btn_menu_hero.pack(side=tk.LEFT, expand=True, fill=tk.X)
 
-        self.btn_tech_tree = tk.Button(row2, text="TECH TREE", bg="#333c57", fg=PAL_GOLD, font=FONT_BTN,
+        row2 = tk.Frame(opt_frame, bg=menu_card)
+        row2.pack(fill=tk.X)
+
+        self.btn_tech_tree = tk.Button(row2, text="TECH TREE", bg=menu_btn, fg=PAL_GOLD, font=FONT_BTN,
                                        relief=tk.RAISED, bd=2, padx=8, pady=3, command=self.show_tech_tree)
-        self.btn_tech_tree.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_tech_tree.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_mutators = tk.Button(row2, text="MUTATORS:0", bg="#333c57", fg=PAL_PINK, font=FONT_BTN,
+        self.btn_mutators = tk.Button(row2, text="MUTATORS:0", bg=menu_btn, fg=PAL_PINK, font=FONT_BTN,
                                       relief=tk.RAISED, bd=2, padx=8, pady=3, command=self.show_mutators)
-        self.btn_mutators.pack(side=tk.LEFT, padx=(0, 4))
+        self.btn_mutators.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        tk.Button(row2, text="MAP EDITOR", bg="#333c57", fg=PAL_LIME, font=FONT_BTN,
-                  relief=tk.RAISED, bd=2, padx=8, pady=3, command=self.show_map_editor).pack(side=tk.LEFT, padx=(0, 4))
+        tk.Button(row2, text="MAP EDITOR", bg=menu_btn, fg=PAL_LIME, font=FONT_BTN,
+                  relief=tk.RAISED, bd=2, padx=8, pady=3, command=self.show_map_editor).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_play_custom = tk.Button(row2, text="PLAY CUSTOM", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
+        self.btn_play_custom = tk.Button(row2, text="PLAY CUSTOM", bg=menu_btn, fg=PAL_TEXT, font=FONT_BTN,
                                          relief=tk.RAISED, bd=2, padx=8, pady=3, command=lambda: self.launch_stage(custom=True))
-        self.btn_play_custom.pack(side=tk.LEFT)
+        self.btn_play_custom.pack(side=tk.LEFT, expand=True, fill=tk.X)
 
-        act_row = tk.Frame(box, bg=PAL_PANEL)
+        vol_row = tk.Frame(opt_frame, bg=menu_card)
+        vol_row.pack(fill=tk.X, pady=(4, 0))
+        tk.Label(vol_row, text="BGM VOL", fg=PAL_CYAN, bg=menu_card, font=FONT_BTN).pack(side=tk.LEFT, padx=(0, 6))
+        self.scl_bgm_vol = tk.Scale(
+            vol_row, from_=0, to=100, orient=tk.HORIZONTAL, showvalue=True,
+            bg=menu_card, fg=PAL_TEXT, troughcolor=menu_well, highlightthickness=0,
+            bd=0, sliderlength=14, font=FONT_SMALL,
+            command=lambda v: (self.audio.set_bgm_volume(int(float(v))), self._save_records())
+        )
+        self.scl_bgm_vol.set(self.audio.bgm_volume)
+        self.scl_bgm_vol.pack(side=tk.LEFT, fill=tk.X, expand=True)
+
+        act_row = tk.Frame(box, bg=menu_card)
         act_row.pack(fill=tk.X)
 
-        tk.Button(act_row, text="NEW GAME", bg=PAL_GREEN, fg=PAL_DARK, font=("Consolas", 11, "bold"),
+        tk.Button(act_row, text="NEW GAME", bg=PAL_GREEN, fg=PAL_DARK, font=FONT_ACTION,
                   relief=tk.RAISED, bd=3, padx=14, pady=6, command=self.launch_stage).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        self.btn_resume_run = tk.Button(act_row, text="RESUME RUN", bg=PAL_BLUE, fg=PAL_DARK, font=("Consolas", 11, "bold"),
+        self.btn_resume_run = tk.Button(act_row, text="RESUME RUN", bg=PAL_BLUE, fg=PAL_DARK, font=FONT_ACTION,
                                         relief=tk.RAISED, bd=3, padx=12, pady=6, command=self.resume_saved_run)
         self.btn_resume_run.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 4))
 
-        tk.Button(act_row, text="ALMANAC", bg="#333c57", fg=PAL_CYAN, font=("Consolas", 11, "bold"),
+        tk.Button(act_row, text="ALMANAC", bg=menu_btn, fg=PAL_CYAN, font=FONT_ACTION,
                   relief=tk.RAISED, bd=3, padx=10, pady=6, command=self.show_bestiary).pack(side=tk.LEFT, padx=(0, 4))
 
-        tk.Button(act_row, text="QUIT", bg=PAL_RED, fg=PAL_TEXT, font=("Consolas", 11, "bold"),
+        self.btn_trophies = tk.Button(act_row, text="TROPHIES", bg=menu_btn, fg=PAL_GOLD, font=FONT_ACTION,
+                                      relief=tk.RAISED, bd=3, padx=10, pady=6, command=self.show_achievements)
+        self.btn_trophies.pack(side=tk.LEFT, padx=(0, 4))
+
+        tk.Button(act_row, text="QUIT", bg=PAL_RED, fg=PAL_TEXT, font=FONT_ACTION,
                   relief=tk.RAISED, bd=3, padx=14, pady=6, command=self._on_close).pack(side=tk.RIGHT)
 
         tk.Label(box, text="TIP: Build on Shrines (+25% RNG) & Gold Veins (+30%G) • Click Rocks (25G) to clear",
-                 fg=PAL_TEXT, bg=PAL_PANEL, font=("Consolas", 8)).pack(pady=(6, 0))
-        self.menu_canvas.itemconfigure(self.menu_box_window, state="normal")
-        self.menu_canvas.unbind("<Button-1>")
-
-    def _custom_menu_click(self, event):
-        x, y = event.x, event.y
-        if 430 <= x <= 810 and 240 <= y <= 304:
-            self._select_stage(0)
-        elif 430 <= x <= 810 and 306 <= y <= 370:
-            self._select_stage(1)
-        elif 430 <= x <= 810 and 372 <= y <= 436:
-            self._select_stage(2)
-        elif 425 <= x <= 600 and 520 <= y <= 578:
-            self.launch_stage()
-        elif 605 <= x <= 790 and 520 <= y <= 578:
-            self.resume_saved_run()
-        elif 800 <= x <= 900 and 520 <= y <= 578:
-            self.show_bestiary()
-        elif 900 <= x <= 985 and 520 <= y <= 578:
-            self._on_close()
-
-    def _draw_custom_menu(self, mc, mw):
-        # Full canvas-rendered console menu. This replaces the visible Tk
-        # widget stack while retaining the same callbacks behind the scenes.
-        x1, x2 = 386, 1004
-        mc.create_rectangle(x1, 34, x2, 632, fill="#0b1728", outline="#b9d8df", width=3, tags="mdyn")
-        mc.create_rectangle(x1 + 10, 44, x2 - 10, 622, fill="#1a3047", outline="#526f7d", width=5, tags="mdyn")
-        mc.create_rectangle(x1 + 22, 56, x2 - 22, 610, outline="#d1a94d", width=1, tags="mdyn")
-        mc.create_rectangle(x1 + 28, 64, x2 - 28, 132, fill="#081426", outline="#5b8294", width=2, tags="mdyn")
-        mc.create_text((x1 + x2) // 2, 90, text="DIH DEFENSE 1995", fill="#f5c76d", font=("Consolas", 28, "bold"), tags="mdyn")
-        mc.create_text((x1 + x2) // 2, 122, text="16-BIT BASTION EDITION  •  TOWER DEFENSE", fill="#73eff7", font=("Consolas", 10, "bold"), tags="mdyn")
-        mc.create_rectangle(x1 + 28, 140, x2 - 28, 172, fill="#081426", outline="#5b8294", width=2, tags="mdyn")
-        mc.create_text((x1 + x2) // 2, 156, text=f"BEST WAVE: {self.best_wave}   |   BEST SCORE: {self.best_score}   |   MEDALS: {len(self.medals)}/3   |   ACH: {len(self.achievements)}/5", fill="#a7f070", font=FONT_HUD, tags="mdyn")
-        mc.create_text(x1 + 42, 194, text="SELECT STAGE", anchor="w", fill="#f5c76d", font=FONT_TITLE, tags="mdyn")
-
-        for i, stg in enumerate(STAGES):
-            y = 210 + i * 78
-            active = i == self.selected_stage_idx
-            fill = "#245b9a" if active else "#102235"
-            outline = "#73eff7" if active else "#5b7482"
-            mc.create_rectangle(x1 + 34, y, x2 - 34, y + 64, fill=fill, outline=outline, width=2, tags="mdyn")
-            mc.create_text(x1 + 52, y + 19, text=f"STAGE {i + 1}: {stg['name'].split(': ', 1)[1]}   {'★' * max(1, min(3, len(self.medals)))}", anchor="w", fill="#ffffff", font=("Consolas", 11, "bold"), tags="mdyn")
-            mc.create_text(x1 + 52, y + 43, text=f"{stg['desc']}   (GOAL: W{stg['goal_wave']})", anchor="w", fill="#d6e4e8", font=("Consolas", 9), tags="mdyn")
-            pts = [(x * 2.1 + x2 - 145, y + 12 + r * 3.8) for x, r in stg["waypoints"]]
-            mc.create_line(*[v for p in pts for v in p], fill="#d5a856", width=8, smooth=True, tags="mdyn")
-            mc.create_line(*[v for p in pts for v in p], fill="#54c7d9", width=3, smooth=True, tags="mdyn")
-
-        mc.create_text(x1 + 42, 454, text="MODE, AUDIO & TESTING", anchor="w", fill="#f5c76d", font=FONT_TITLE, tags="mdyn")
-        mc.create_rectangle(x1 + 34, 466, x2 - 34, 508, fill="#102235", outline="#5b7482", width=2, tags="mdyn")
-        mc.create_text(x1 + 54, 487, text=f"MODE: {'ENDLESS' if self.endless_mode else 'STAGE'}     TEST: {'ON' if self.test_mode else 'OFF'}     START W:{self.test_start_wave}     BGM:{'OFF' if self.audio.bgm_muted else 'ON'}", anchor="w", fill="#d6e4e8", font=FONT_BTN, tags="mdyn")
-        buttons = [(x1 + 34, "NEW GAME", "#38b764"), (x1 + 194, "RESUME RUN", "#41a6f6"), (x1 + 382, "ALMANAC", "#334f68"), (x1 + 490, "QUIT", "#b13e53")]
-        for bx, label, col in buttons:
-            mc.create_rectangle(bx, 530, bx + (148 if label != "ALMANAC" and label != "QUIT" else 96), 580, fill=col, outline="#d7edf1", width=2, tags="mdyn")
-            mc.create_text(bx + (74 if label != "ALMANAC" and label != "QUIT" else 48), 555, text=label, fill="#071326" if label != "QUIT" else "#ffffff", font=("Consolas", 10, "bold"), tags="mdyn")
-        mc.create_text((x1 + x2) // 2, 602, text="TIP: Build on Shrines (+25% RNG) & Gold Veins (+30%G)  •  Click a stage card to select", fill="#d6e4e8", font=("Consolas", 8), tags="mdyn")
+                 fg="#cbd5e1", bg=menu_card, font=FONT_SMALL).pack(pady=(6, 0))
 
     def show_bestiary(self):
         win = tk.Toplevel(self.root)
@@ -421,8 +409,59 @@ class DihDefenseApp:
         tk.Button(wrap, text="CLOSE", bg=PAL_RED, fg=PAL_TEXT, font=FONT_BTN,
                   relief=tk.RAISED, bd=2, padx=14, pady=3, command=win.destroy).pack(pady=(4, 0))
 
+    def show_settings(self):
+        if self.settings_win is not None and self.settings_win.winfo_exists():
+            self.settings_win.lift()
+            self.settings_win.focus_force()
+            return
+
+        self._settings_was_paused = self.paused
+        if self.screen == "game" and not self.game_over and not self.paused:
+            self._set_paused(True)
+
+        win = tk.Toplevel(self.root)
+        win.title("DIH DEFENSE — SETTINGS")
+        win.configure(bg=PAL_BG)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+        self.settings_win = win
+
+        wrap = tk.Frame(win, bg=PAL_PANEL, padx=12, pady=10, relief=tk.RIDGE, bd=3)
+        wrap.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
+        tk.Label(wrap, text="DISPLAY & AUDIO", fg=PAL_GOLD, bg=PAL_PANEL, font=("Consolas", 11, "bold")).pack(anchor="w", pady=(0, 6))
+
+        self.btn_set_crt = tk.Button(wrap, font=FONT_BTN, relief=tk.RAISED, bd=2, pady=4, command=self.toggle_crt)
+        self.btn_set_crt.pack(fill=tk.X, pady=2)
+        self.btn_set_dmg = tk.Button(wrap, font=FONT_BTN, relief=tk.RAISED, bd=2, pady=4, command=self.toggle_dmg_numbers)
+        self.btn_set_dmg.pack(fill=tk.X, pady=2)
+        self.btn_set_bgm = tk.Button(wrap, font=FONT_BTN, relief=tk.RAISED, bd=2, pady=4, command=self.toggle_bgm)
+        self.btn_set_bgm.pack(fill=tk.X, pady=2)
+        self.btn_set_sfx = tk.Button(wrap, font=FONT_BTN, relief=tk.RAISED, bd=2, pady=4, command=self.toggle_mute)
+        self.btn_set_sfx.pack(fill=tk.X, pady=2)
+
+        tk.Label(wrap, text="HOTKEYS: [C] CRT  |  [D] DMG  |  [B] BGM  |  [M] SFX",
+                 fg=PAL_LIME, bg=PAL_PANEL, font=("Consolas", 8, "bold")).pack(anchor="w", pady=(8, 4))
+        tk.Button(wrap, text="CLOSE", bg=PAL_RED, fg=PAL_TEXT, font=FONT_BTN,
+                  relief=tk.RAISED, bd=2, padx=14, pady=3, command=self._close_settings).pack(pady=(4, 0))
+
+        win.protocol("WM_DELETE_WINDOW", self._close_settings)
+        self._refresh_settings_controls()
+
+    def _close_settings(self):
+        win = self.settings_win
+        self.settings_win = None
+        if win is not None and win.winfo_exists():
+            win.grab_release()
+            win.destroy()
+        if self.screen == "game" and not self.game_over and not self._settings_was_paused and self.paused:
+            self._set_paused(False)
+
     def _earned_stars(self) -> int:
-        return sum(MEDAL_STARS.get(m, 0) for m in self.medals.values())
+        medal_stars = sum(MEDAL_STARS.get(m, 0) for m in self.medals.values())
+        ach_stars = sum(a["reward"] for a in ACHIEVEMENT_DEFS if a["id"] in self.achievements)
+        return medal_stars + ach_stars
 
     def _spent_stars(self) -> int:
         return sum(p["cost"] for p in PERK_DEFS if p["id"] in self.perks)
@@ -487,6 +526,51 @@ class DihDefenseApp:
         tk.Button(bot, text="CLOSE", bg=PAL_RED, fg=PAL_TEXT, font=FONT_BTN,
                   relief=tk.RAISED, bd=2, padx=14, pady=3, command=win.destroy).pack(side=tk.RIGHT)
         refresh_tree()
+
+    def show_achievements(self):
+        win = tk.Toplevel(self.root)
+        win.title("DIH DEFENSE — TROPHY HALL")
+        win.configure(bg=PAL_BG)
+        win.resizable(False, False)
+        win.transient(self.root)
+        win.grab_set()
+
+        wrap = tk.Frame(win, bg=PAL_PANEL, padx=14, pady=12, relief=tk.RIDGE, bd=3)
+        wrap.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
+        unlocked_cnt = sum(1 for a in ACHIEVEMENT_DEFS if a["id"] in self.achievements)
+        earned_ach_stars = sum(a["reward"] for a in ACHIEVEMENT_DEFS if a["id"] in self.achievements)
+        tk.Label(
+            wrap,
+            text=f"TROPHIES UNLOCKED: {unlocked_cnt}/{len(ACHIEVEMENT_DEFS)}   |   STARS EARNED: {earned_ach_stars}★",
+            fg=PAL_GOLD, bg=PAL_DARK, font=FONT_HUD, padx=10, pady=5, relief=tk.SUNKEN, bd=2
+        ).pack(fill=tk.X, pady=(0, 8))
+
+        grid_frame = tk.Frame(wrap, bg=PAL_PANEL)
+        grid_frame.pack(fill=tk.BOTH, expand=True)
+
+        for idx, ach in enumerate(ACHIEVEMENT_DEFS):
+            unlocked = ach["id"] in self.achievements
+            stat_key = ach["stat"]
+            if unlocked:
+                prog_txt = "UNLOCKED"
+            elif stat_key:
+                cur = min(ach["target"], self.stats.get(stat_key, 0))
+                prog_txt = f"{cur}/{ach['target']}"
+            else:
+                prog_txt = "LOCKED"
+
+            fg_col = PAL_LIME if unlocked else "#94a3b8"
+            bg_col = "#162d24" if unlocked else PAL_DARK
+            txt = f"[{prog_txt}] {ach['name']} (+{ach['reward']}★)\n  {ach['desc']}"
+            lbl = tk.Label(
+                grid_frame, text=txt, fg=fg_col, bg=bg_col, font=("Consolas", 8, "bold"),
+                justify=tk.LEFT, anchor="w", padx=8, pady=4, relief=tk.RIDGE, bd=1, width=44
+            )
+            lbl.grid(row=idx // 2, column=idx % 2, padx=3, pady=2, sticky="ew")
+
+        tk.Button(wrap, text="CLOSE", bg=PAL_RED, fg=PAL_TEXT, font=FONT_BTN,
+                  relief=tk.RAISED, bd=2, padx=14, pady=3, command=win.destroy).pack(pady=(8, 0))
 
     def show_mutators(self):
         win = tk.Toplevel(self.root)
@@ -673,6 +757,10 @@ class DihDefenseApp:
         self.endless_mode = not self.endless_mode
         self._refresh_menu()
 
+    def _toggle_menu_hero(self):
+        self.selected_hero = "ranger" if self.selected_hero == "paladin" else "paladin"
+        self._refresh_menu()
+
     def _toggle_test_mode(self):
         self.test_mode = not self.test_mode
         self._refresh_menu()
@@ -711,7 +799,11 @@ class DihDefenseApp:
         )
         self.btn_start_wave.config(text=f"START W:{self.test_start_wave}")
         self.btn_menu_bgm.config(text="BGM:OFF" if self.audio.bgm_muted else "BGM:ON")
-        self.btn_tech_tree.config(text=f"TECH TREE ({self._available_stars()}★)")
+        hdef = HERO_DEFS[self.selected_hero]
+        self.btn_menu_hero.config(text=f"HERO: {hdef['title'].upper()}", fg=hdef["color"])
+        self.btn_tech_tree.config(text=f"PERKS ({self._available_stars()}★)")
+        unlocked_cnt = sum(1 for a in ACHIEVEMENT_DEFS if a["id"] in self.achievements)
+        self.btn_trophies.config(text=f"TROPHIES {unlocked_cnt}/{len(ACHIEVEMENT_DEFS)}")
         self.btn_mutators.config(
             text=f"MUTATORS:{len(self.mutators)}",
             bg=PAL_PINK if self.mutators else "#333c57",
@@ -728,6 +820,8 @@ class DihDefenseApp:
 
     def show_menu(self):
         self.screen = "menu"
+        if self.settings_win is not None:
+            self._close_settings()
         self.game_frame.pack_forget()
         self._refresh_menu()
         self.menu_frame.pack(fill=tk.BOTH, expand=True)
@@ -875,21 +969,9 @@ class DihDefenseApp:
                                    relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.toggle_pause)
         self.btn_pause.pack(side=tk.RIGHT, padx=2)
 
-        self.btn_crt = tk.Button(hud, text="CRT:OFF", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
-                                 relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.toggle_crt)
-        self.btn_crt.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_dmg_nums = tk.Button(hud, text="DMG:ON", bg="#333c57", fg=PAL_LIME, font=FONT_BTN,
-                                      relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.toggle_dmg_numbers)
-        self.btn_dmg_nums.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_bgm = tk.Button(hud, text="BGM:ON", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
-                                 relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.toggle_bgm)
-        self.btn_bgm.pack(side=tk.RIGHT, padx=2)
-
-        self.btn_mute = tk.Button(hud, text="SFX:ON", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
-                                  relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.toggle_mute)
-        self.btn_mute.pack(side=tk.RIGHT, padx=2)
+        self.btn_settings = tk.Button(hud, text="SETTINGS", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
+                                      relief=tk.RAISED, bd=2, padx=6, pady=3, command=self.show_settings)
+        self.btn_settings.pack(side=tk.RIGHT, padx=2)
 
         main = tk.Frame(self.game_frame, bg=PAL_BG)
         main.pack(padx=8, pady=(0, 8))
@@ -901,7 +983,7 @@ class DihDefenseApp:
         self.canvas.bind("<Motion>", self.on_mouse_move)
         self.canvas.bind("<Leave>", lambda e: setattr(self, "hover_tile", None))
         self.canvas.bind("<Button-1>", self.on_canvas_click)
-        self.canvas.bind("<Button-3>", lambda e: self.cancel_selection())
+        self.canvas.bind("<Button-3>", self.on_canvas_right_click)
 
         self.root.bind("<Escape>", lambda e: self.cancel_selection())
         self.root.bind("<space>", lambda e: self.start_next_wave() if self.screen == "game" else None)
@@ -914,9 +996,14 @@ class DihDefenseApp:
         self.root.bind("<Delete>", lambda e: self.sell_selected() if self.screen == "game" else None)
         self.root.bind("<BackSpace>", lambda e: self.sell_selected() if self.screen == "game" else None)
         self.root.bind("<Tab>", lambda e: (self.cycle_target_mode(), "break")[1] if self.screen == "game" else None)
+        self.root.bind("<Shift-Tab>", lambda e: (self.sync_target_mode(), "break")[1] if self.screen == "game" else None)
+        self.root.bind("v", lambda e: self.start_move_selected() if self.screen == "game" else None)
+        self.root.bind("h", lambda e: self.start_move_hero() if self.screen == "game" else None)
+        self.root.bind("r", lambda e: self.cast_hero_skill() if self.screen == "game" else None)
         self.root.bind("q", lambda e: self.cast_meteor() if self.screen == "game" else None)
         self.root.bind("w", lambda e: self.cast_nova() if self.screen == "game" else None)
         self.root.bind("e", lambda e: self.cast_overcharge() if self.screen == "game" else None)
+        self.root.bind("r", lambda e: self.cast_hero_rally() if self.screen == "game" else None)
         self.root.bind("p", lambda e: self.toggle_pause() if self.screen == "game" else None)
         self.root.bind("m", lambda e: self.toggle_mute())
         self.root.bind("b", lambda e: self.toggle_bgm())
@@ -955,6 +1042,22 @@ class DihDefenseApp:
                                       font=FONT_BTN, relief=tk.RAISED, bd=2, anchor="w", padx=6, pady=2, command=self.upgrade_gold_mine)
         self.btn_upg_mine.pack(fill=tk.X, pady=1)
 
+        hero_frame = tk.LabelFrame(sidebar, text=" [H/R] HERO COMMANDER ", bg=PAL_PANEL, fg=PAL_GOLD, font=FONT_TITLE, padx=6, pady=3, relief=tk.RIDGE, bd=3)
+        hero_frame.pack(fill=tk.X, pady=(0, 4))
+
+        self.lbl_hero_info = tk.Label(hero_frame, text="", bg=PAL_DARK, fg=PAL_GOLD, font=("Consolas", 8, "bold"),
+                                      anchor="w", padx=6, pady=2)
+        self.lbl_hero_info.pack(fill=tk.X, pady=(0, 2))
+
+        h_btn_row = tk.Frame(hero_frame, bg=PAL_PANEL)
+        h_btn_row.pack(fill=tk.X)
+        self.btn_move_hero = tk.Button(h_btn_row, text="[H] MOVE", bg="#333c57", fg=PAL_CYAN, font=("Consolas", 8, "bold"),
+                                       relief=tk.RAISED, bd=2, pady=2, command=self.start_move_hero)
+        self.btn_move_hero.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 2))
+        self.btn_hero_skill = tk.Button(h_btn_row, text="[R] SKILL", bg="#713f12", fg=PAL_GOLD, font=("Consolas", 8, "bold"),
+                                        relief=tk.RAISED, bd=2, pady=2, command=self.cast_hero_skill)
+        self.btn_hero_skill.pack(side=tk.LEFT, expand=True, fill=tk.X)
+
         skills_frame = tk.LabelFrame(sidebar, text=" [Q/W/E] SPELLS ", bg=PAL_PANEL, fg=PAL_GOLD, font=FONT_TITLE, padx=6, pady=4, relief=tk.RIDGE, bd=3)
         skills_frame.pack(fill=tk.X, pady=(0, 4))
 
@@ -969,6 +1072,10 @@ class DihDefenseApp:
         self.btn_overcharge = tk.Button(skills_frame, text="[E] OVERCHARGE (RDY)", bg="#713f12", fg="#fee761",
                                         font=FONT_BTN, relief=tk.RAISED, bd=2, pady=2, command=self.cast_overcharge)
         self.btn_overcharge.pack(fill=tk.X, pady=1)
+
+        self.btn_rally = tk.Button(skills_frame, text="[R] HERO RALLY (RDY)", bg="#1e3a5f", fg=PAL_GOLD,
+                                   font=FONT_BTN, relief=tk.RAISED, bd=2, pady=2, command=self.cast_hero_rally)
+        self.btn_rally.pack(fill=tk.X, pady=1)
 
         # Next Wave Preview
         preview_frame = tk.LabelFrame(sidebar, text=" NEXT WAVE INTEL ", bg=PAL_PANEL, fg=PAL_GOLD, font=FONT_TITLE, padx=6, pady=3, relief=tk.RIDGE, bd=3)
@@ -989,6 +1096,14 @@ class DihDefenseApp:
         self.btn_target = tk.Button(self.insp_frame, text="AIM: First", bg="#333c57", fg=PAL_TEXT, font=FONT_BTN,
                                     relief=tk.RAISED, bd=2, pady=2, command=self.cycle_target_mode)
         self.btn_target.pack(fill=tk.X, pady=1)
+
+        self.btn_sync_aim = tk.Button(self.insp_frame, text="[SHF+TAB] SYNC AIM", bg="#333c57", fg=PAL_CYAN, font=FONT_BTN,
+                                      relief=tk.RAISED, bd=2, pady=2, command=self.sync_target_mode)
+        self.btn_sync_aim.pack(fill=tk.X, pady=1)
+
+        self.btn_move = tk.Button(self.insp_frame, text="[V] MOVE (25G)", bg="#333c57", fg=PAL_GOLD, font=FONT_BTN,
+                                  relief=tk.RAISED, bd=2, pady=2, command=self.start_move_selected)
+        self.btn_move.pack(fill=tk.X, pady=1)
 
         self.btn_upgrade = tk.Button(self.insp_frame, text="UPGRADE", bg=PAL_BLUE, fg=PAL_DARK, font=FONT_BTN,
                                      relief=tk.RAISED, bd=2, pady=2, command=self.upgrade_selected)
@@ -1081,6 +1196,8 @@ class DihDefenseApp:
             self.special_tiles[pos] = "gold"
         for pos in candidates[6:13]:
             self.special_tiles[pos] = "rock"
+        for pos in candidates[13:16]:
+            self.special_tiles[pos] = "ambient"
 
     def _rebuild_map_cache(self):
         biome = self._active_stage().get("biome", "emerald")
@@ -1198,7 +1315,7 @@ class DihDefenseApp:
         self.wave_leaked = False
 
         self.bastion_hp_lv = 0
-        self.castle_archer_lv = 0
+        self.castle_archer_lv = 1 if "fast_start" in self.perks else 0
         self.castle_archer_cd = 0.0
         self.gold_mine_lv = 0
         self.mine_timer = 0.0
@@ -1207,6 +1324,14 @@ class DihDefenseApp:
         self.nova_cd = 0.0
         self.overcharge_cd = 0.0
         self.overcharge_timer = 0.0
+        self.hero_rally_timer = 0.0
+        hx, hy = self.waypoints[-2] if len(self.waypoints) >= 2 else self.waypoints[-1]
+        self.hero = {
+            "x": float(hx), "y": float(hy), "tx": float(hx), "ty": float(hy),
+            "level": 1, "xp": 0, "xp_next": 60, "damage": 28, "range": 95.0,
+            "fire_rate": 1.6, "cooldown": 0.0, "skill_cd": 0.0, "kills": 0, "total_dmg": 0.0,
+            "type": "hero", "evo": None, "bonus": None, "flash": 0.0,
+        }
 
         mode_tag = "ENDLESS" if self.endless_mode else f"GOAL W{stg['goal_wave']}"
         self.banner_text = f"{stg['name']} ({mode_tag})"
@@ -1214,7 +1339,20 @@ class DihDefenseApp:
         self.shake_timer = 0.0
 
         self.placing_type = None
+        self.moving_tower = None
+        self.moving_hero = False
         self.selected_tower = None
+        hdef = HERO_DEFS[self.selected_hero]
+        hx, hy = self.waypoints[-1]
+        self.hero = {
+            "type": self.selected_hero,
+            "x": max(TILE / 2, hx - TILE), "y": hy,
+            "level": 1, "xp": 0, "xp_next": 60,
+            "damage": hdef["damage"], "range": hdef["range"], "range_sq": hdef["range"] ** 2,
+            "fire_rate": hdef["fire_rate"], "cooldown": 0.0,
+            "skill_cd": 0.0, "move_cd": 0.0, "anim_t": 0.0,
+            "kills": 0, "total_dmg": 0.0,
+        }
         self.hover_tile = None
         self.towers = []
         self.enemies = []
@@ -1235,12 +1373,26 @@ class DihDefenseApp:
 
     def cancel_selection(self):
         self.placing_type = None
+        self.moving_tower = None
+        self.moving_hero = False
         self.selected_tower = None
+        hdef = HERO_DEFS[self.selected_hero]
+        hx, hy = self.waypoints[-1]
+        self.hero = {
+            "type": self.selected_hero,
+            "x": max(TILE / 2, hx - TILE), "y": hy,
+            "level": 1, "xp": 0, "xp_next": 60,
+            "damage": hdef["damage"], "range": hdef["range"], "range_sq": hdef["range"] ** 2,
+            "fire_rate": hdef["fire_rate"], "cooldown": 0.0,
+            "skill_cd": 0.0, "move_cd": 0.0, "anim_t": 0.0,
+            "kills": 0, "total_dmg": 0.0,
+        }
         self.insp_frame.pack_forget()
         self.hud_dirty = True
 
     def select_build_type(self, t_type):
         self.placing_type = None if self.placing_type == t_type else t_type
+        self.moving_tower = None
         self.selected_tower = None
         self.insp_frame.pack_forget()
         self.hud_dirty = True
@@ -1248,6 +1400,7 @@ class DihDefenseApp:
     def select_tower(self, tower):
         self.selected_tower = tower
         self.placing_type = None
+        self.moving_tower = None
         if tower is None:
             self.insp_frame.pack_forget()
         else:
@@ -1262,6 +1415,30 @@ class DihDefenseApp:
         idx = TARGET_MODES.index(t["target_mode"])
         t["target_mode"] = TARGET_MODES[(idx + 1) % len(TARGET_MODES)]
         self.refresh_inspector()
+
+    def sync_target_mode(self):
+        t = self.selected_tower
+        if not t:
+            return
+        mode = t["target_mode"]
+        count = 0
+        for other in self.towers:
+            if other["type"] == t["type"]:
+                other["target_mode"] = mode
+                count += 1
+        self.floating_texts.append({"x": t["x"], "y": t["y"] - 22, "text": f"SYNCED {count}x {mode.upper()}", "color": PAL_CYAN, "life": 0.9})
+
+    def get_move_cost(self, t) -> int:
+        return 25
+
+    def start_move_selected(self):
+        t = self.selected_tower
+        if not t or self.gold < self.get_move_cost(t):
+            return
+        self.moving_tower = t
+        self.placing_type = None
+        self.floating_texts.append({"x": t["x"], "y": t["y"] - 22, "text": "CLICK TILE TO MOVE", "color": PAL_GOLD, "life": 1.0})
+        self.hud_dirty = True
 
     def get_upgrade_cost(self, t):
         return round(t["base_cost"] * 0.75 * (1.34 ** (t["level"] - 1)))
@@ -1297,13 +1474,26 @@ class DihDefenseApp:
             return 1.20
         return 1.0
 
-    def _unlock(self, key, label):
-        if key not in self.achievements:
-            self.achievements.append(key)
-            self.banner_text = f"ACHIEVEMENT UNLOCKED: {label}"
-            self.banner_timer = 2.8
-            self.audio.play("victory", 0.05)
-            self._save_records()
+    def _unlock(self, key, label=None):
+        if self.test_mode or key in self.achievements:
+            return
+        self.achievements.append(key)
+        ach = next((a for a in ACHIEVEMENT_DEFS if a["id"] == key), None)
+        if ach:
+            self.banner_text = f"TROPHY: {ach['name']} (+{ach['reward']}★)"
+        else:
+            self.banner_text = f"ACHIEVEMENT UNLOCKED: {label or key}"
+        self.banner_timer = 2.8
+        self.audio.play("victory", 0.05)
+        self._save_records()
+
+    def _check_stat_achievements(self):
+        if self.test_mode:
+            return
+        for ach in ACHIEVEMENT_DEFS:
+            if ach["stat"] and ach["id"] not in self.achievements:
+                if self.stats.get(ach["stat"], 0) >= ach["target"]:
+                    self._unlock(ach["id"])
 
     def refresh_inspector(self):
         t = self.selected_tower
@@ -1317,6 +1507,8 @@ class DihDefenseApp:
                     evo_tag = f" [{ename}]"
         bonus_txt = " +RNG" if t["bonus"] == "shrine" else (" +30%G" if t["bonus"] == "gold" else "")
         crit_pct = (40 if t["evo"] == "marksman" else min(35, 10 + t["level"] * 2)) if t["level"] >= 3 else 0
+        if "crit_mastery" in self.perks:
+            crit_pct += 6
         elapsed = max(1.0, self.sim_time - t["created_at"])
         dps = t["total_dmg"] / elapsed
         stun_txt = " [STUNNED]" if t["stun_timer"] > 0 else ""
@@ -1344,11 +1536,21 @@ class DihDefenseApp:
 
         if t["level"] >= 5 and t["evo"] is None:
             e1, e2 = EVO_DEFS[t["type"]]
-            self.btn_evo_1.config(text=f"EVO: {e1[1]} ({e1[2]}G) {e1[3]}", state=tk.NORMAL if self.gold >= e1[2] else tk.DISABLED)
-            self.btn_evo_2.config(text=f"EVO: {e2[1]} ({e2[2]}G) {e2[3]}", state=tk.NORMAL if self.gold >= e2[2] else tk.DISABLED)
+            disc = 0.85 if "evo_discount" in self.perks else 1.0
+            c1, c2 = round(e1[2] * disc), round(e2[2] * disc)
+            self.btn_evo_1.config(text=f"EVO: {e1[1]} ({c1}G) {e1[3]}", state=tk.NORMAL if self.gold >= c1 else tk.DISABLED)
+            self.btn_evo_2.config(text=f"EVO: {e2[1]} ({c2}G) {e2[3]}", state=tk.NORMAL if self.gold >= c2 else tk.DISABLED)
             self.evo_frame.pack(fill=tk.X, pady=1)
         else:
             self.evo_frame.pack_forget()
+
+        move_cost = self.get_move_cost(t)
+        self.btn_move.config(
+            text=f"[V] MOVE ({move_cost}G)",
+            bg=PAL_BLUE if self.moving_tower is t else "#333c57",
+            fg=PAL_DARK if self.moving_tower is t else PAL_GOLD,
+            state=tk.NORMAL if self.gold >= move_cost else tk.DISABLED,
+        )
 
         if "nosell" in self.mutators:
             self.btn_sell.config(text="NO SELL MUTATOR", state=tk.DISABLED)
@@ -1367,11 +1569,16 @@ class DihDefenseApp:
         if not t or t["level"] < 5 or t["evo"] is not None:
             return
         eid, ename, cost, _ = EVO_DEFS[t["type"]][choice_idx]
+        if "evo_discount" in self.perks:
+            cost = round(cost * 0.85)
         if self.gold < cost:
             return
         self.gold -= cost
         t["total_spent"] += cost
         t["evo"] = eid
+        if not self.test_mode:
+            self.stats["evolutions_unlocked"] += 1
+            self._check_stat_achievements()
         if eid == "marksman":
             t["range"] = min(440, t["range"] * 1.45)
             t["range_sq"] = t["range"] * t["range"]
@@ -1411,6 +1618,14 @@ class DihDefenseApp:
         self.hud_dirty = True
 
     def sell_selected(self):
+        move_cost = self.get_move_cost(t)
+        self.btn_move.config(
+            text=f"[V] MOVE ({move_cost}G)",
+            bg=PAL_BLUE if self.moving_tower is t else "#333c57",
+            fg=PAL_DARK if self.moving_tower is t else PAL_GOLD,
+            state=tk.NORMAL if self.gold >= move_cost else tk.DISABLED,
+        )
+
         if "nosell" in self.mutators:
             return
         t = self.selected_tower
@@ -1489,6 +1704,66 @@ class DihDefenseApp:
             self._spawn_particles(t["x"], t["y"], "#fee761", 6)
         self.hud_dirty = True
 
+    def start_move_hero(self):
+        if self.game_over or self.paused or self.hero["move_cd"] > 0:
+            return
+        self.moving_hero = not self.moving_hero
+        self.placing_type = None
+        self.moving_tower = None
+        self.selected_tower = None
+        self.insp_frame.pack_forget()
+        self.hud_dirty = True
+
+    def cast_hero_skill(self):
+        if self.game_over or self.paused or self.hero["skill_cd"] > 0:
+            return
+        h = self.hero
+        hdef = HERO_DEFS[h["type"]]
+        cd_mult = 0.85 if "spell_cd" in self.perks else 1.0
+        h["skill_cd"] = 0.0 if self.test_mode else hdef["active_cd"] * cd_mult
+        self.audio.play("skill", 0.05)
+
+        if h["type"] == "paladin":
+            dmg = 110 + h["level"] * 25
+            self.shake_timer = 0.2
+            self.effects.append({"kind": "ring", "x": h["x"], "y": h["y"], "r": 125, "color": PAL_GOLD, "life": 0.3})
+            self._spawn_particles(h["x"], h["y"], PAL_GOLD, 12)
+            for e in list(self.enemies):
+                if (e["x"] - h["x"]) ** 2 + (e["y"] - h["y"]) ** 2 <= 125 * 125:
+                    self._damage_enemy(e, dmg, None, hero=h)
+                    if e["type"] != "boss":
+                        e["stun_timer"] = max(e["stun_timer"], 1.5)
+            if self.hp < self.max_hp:
+                self.hp = min(self.max_hp, self.hp + 1)
+                self.floating_texts.append({"x": h["x"], "y": h["y"] - 22, "text": "+1 HP!", "color": PAL_LIME, "life": 0.8})
+        else:
+            # Ranger Arrow Storm: 8 rapid bolts
+            in_rng = [e for e in self.enemies if (e["x"] - h["x"]) ** 2 + (e["y"] - h["y"]) ** 2 <= (h["range"] * 1.25) ** 2]
+            if in_rng:
+                for i in range(8):
+                    tgt = in_rng[i % len(in_rng)]
+                    self.projectiles.append({
+                        "x": h["x"], "y": h["y"], "target": tgt,
+                        "speed": 620, "damage": h["damage"] * 1.35,
+                        "splash": 0, "slow": 0.0, "slow_dur": 0.0, "stun": 0.0, "shatter": False,
+                        "color": PAL_CYAN, "source": None, "hero": h
+                    })
+                self._spawn_particles(h["x"], h["y"], PAL_CYAN, 10)
+        self.hud_dirty = True
+
+    def _grant_hero_xp(self, amount: int):
+        h = self.hero
+        h["xp"] += amount
+        while h["xp"] >= h["xp_next"]:
+            h["xp"] -= h["xp_next"]
+            h["level"] += 1
+            h["xp_next"] = round(h["xp_next"] * 1.35)
+            h["damage"] *= 1.25
+            h["fire_rate"] = min(5.0, h["fire_rate"] * 1.05)
+            self._spawn_particles(h["x"], h["y"], PAL_GOLD, 12)
+            self.floating_texts.append({"x": h["x"], "y": h["y"] - 22, "text": f"HERO LV.{h['level']}!", "color": PAL_GOLD, "life": 1.0})
+            self.audio.play("victory", 0.05)
+
     def toggle_speed(self):
         self.speed = 1 if self.speed == 3 else self.speed + 1
         self.btn_speed.config(text=f"{self.speed}X", bg=PAL_BLUE if self.speed > 1 else "#333c57", fg=PAL_DARK if self.speed > 1 else PAL_TEXT)
@@ -1500,30 +1775,61 @@ class DihDefenseApp:
     def toggle_pause(self):
         if self.game_over:
             return
-        self.paused = not self.paused
-        self.btn_pause.config(text="RESUME" if self.paused else "PAUSE", bg=PAL_GOLD if self.paused else "#333c57", fg=PAL_DARK if self.paused else PAL_TEXT)
-        self.banner_text = "PAUSED — P/SPACE TO RESUME | 1-5 BUILD | Q/W/E SPELLS" if self.paused else "RESUMED"
-        self.banner_timer = 1.5
+        self._set_paused(
+            not self.paused,
+            banner="PAUSED — P/SPACE TO RESUME | 1-5 BUILD | Q/W/E SPELLS" if not self.paused else "RESUMED",
+        )
+
+    def _set_paused(self, paused, banner=None):
+        self.paused = paused
+        self.btn_pause.config(
+            text="RESUME" if paused else "PAUSE",
+            bg=PAL_GOLD if paused else "#333c57",
+            fg=PAL_DARK if paused else PAL_TEXT,
+        )
+        if banner is not None:
+            self.banner_text = banner
+            self.banner_timer = 1.5
 
     def toggle_mute(self):
         self.audio.sfx_muted = not self.audio.sfx_muted
-        self.btn_mute.config(text="SFX:OFF" if self.audio.sfx_muted else "SFX:ON")
+        self._refresh_settings_controls()
 
     def toggle_bgm(self):
-        muted = self.audio.toggle_bgm()
-        txt = "BGM:OFF" if muted else "BGM:ON"
-        self.btn_bgm.config(text=txt)
-        self.btn_menu_bgm.config(text=txt)
+        self.audio.toggle_bgm()
+        self._refresh_settings_controls()
 
     def toggle_crt(self):
         self.crt_enabled = not self.crt_enabled
-        self.btn_crt.config(text="CRT:ON" if self.crt_enabled else "CRT:OFF", bg=PAL_PURPLE if self.crt_enabled else "#333c57", fg=PAL_DARK if self.crt_enabled else PAL_TEXT)
+        self._refresh_settings_controls()
 
     def toggle_dmg_numbers(self):
         self.show_dmg_numbers = not self.show_dmg_numbers
-        self.btn_dmg_nums.config(text="DMG:ON" if self.show_dmg_numbers else "DMG:OFF",
-                                 bg="#333c57" if self.show_dmg_numbers else PAL_DARK,
-                                 fg=PAL_LIME if self.show_dmg_numbers else "#7b8aa8")
+        self._refresh_settings_controls()
+
+    def _refresh_settings_controls(self):
+        bgm_txt = "BGM:OFF" if self.audio.bgm_muted else "BGM:ON"
+        self.btn_menu_bgm.config(text=bgm_txt)
+        try:
+            settings_open = self.settings_win is not None and self.settings_win.winfo_exists()
+        except tk.TclError:
+            self.settings_win = None
+            settings_open = False
+        if not settings_open:
+            return
+        sfx_on = not self.audio.sfx_muted
+        self.btn_set_sfx.config(text="SFX:ON" if sfx_on else "SFX:OFF", bg="#333c57", fg=PAL_TEXT)
+        self.btn_set_bgm.config(text=bgm_txt, bg="#333c57", fg=PAL_CYAN if not self.audio.bgm_muted else PAL_TEXT)
+        self.btn_set_crt.config(
+            text="CRT:ON" if self.crt_enabled else "CRT:OFF",
+            bg=PAL_PURPLE if self.crt_enabled else "#333c57",
+            fg=PAL_DARK if self.crt_enabled else PAL_TEXT,
+        )
+        self.btn_set_dmg.config(
+            text="DMG:ON" if self.show_dmg_numbers else "DMG:OFF",
+            bg="#333c57" if self.show_dmg_numbers else PAL_DARK,
+            fg=PAL_LIME if self.show_dmg_numbers else "#7b8aa8",
+        )
 
     def _build_wave_composition(self, wave_num: int):
         hp_scale = 1.16 ** (wave_num - 1)
@@ -1589,8 +1895,34 @@ class DihDefenseApp:
         else:
             self.btn_overcharge.config(text="[E] OVERCHARGE (RDY)", state=tk.NORMAL)
 
+        if self.hero_rally_timer > 0:
+            self.btn_rally.config(text=f"[R] RALLY! ({self.hero_rally_timer:.1f}S)", state=tk.DISABLED)
+        elif self.hero["skill_cd"] > 0:
+            self.btn_rally.config(text=f"[R] RALLY ({self.hero['skill_cd']:.1f}S)", state=tk.DISABLED)
+        else:
+            self.btn_rally.config(text="[R] HERO RALLY (RDY)", state=tk.NORMAL)
+
         for k, btn in self.shop_buttons.items():
             btn.config(bg="#3b5dc9" if self.placing_type == k else PAL_DARK)
+
+        h = self.hero
+        hdef = HERO_DEFS[h["type"]]
+        self.lbl_hero_info.config(
+            text=f"{hdef['name']} LV.{h['level']}  XP:{h['xp']}/{h['xp_next']}  DMG:{round(h['damage'])}",
+            fg=hdef["color"]
+        )
+        if h["move_cd"] > 0:
+            self.btn_move_hero.config(text=f"[H] MOVE ({h['move_cd']:.1f}S)", state=tk.DISABLED, bg="#333c57", fg=PAL_TEXT)
+        elif self.moving_hero:
+            self.btn_move_hero.config(text="CLICK MAP...", state=tk.NORMAL, bg=PAL_BLUE, fg=PAL_DARK)
+        else:
+            self.btn_move_hero.config(text="[H] MOVE", state=tk.NORMAL, bg="#333c57", fg=PAL_CYAN)
+
+        if h["skill_cd"] > 0:
+            self.btn_hero_skill.config(text=f"[R] ({h['skill_cd']:.1f}S)", state=tk.DISABLED)
+        else:
+            self.btn_hero_skill.config(text=f"[R] {hdef['active_name']}", state=tk.NORMAL)
+
         if self.selected_tower:
             self.refresh_inspector()
         self.hud_dirty = False
@@ -1679,6 +2011,34 @@ class DihDefenseApp:
         else:
             self.hover_tile = None
 
+    def on_canvas_right_click(self, event):
+        if self.placing_type or self.moving_tower or self.selected_tower:
+            self.cancel_selection()
+            return
+        if not self.game_over and not self.stage_victory:
+            self.hero["tx"] = max(20.0, min(CANVAS_W - 20.0, float(event.x)))
+            self.hero["ty"] = max(20.0, min(CANVAS_H - 20.0, float(event.y)))
+            self.effects.append({"kind": "ring", "x": self.hero["tx"], "y": self.hero["ty"], "r": 14, "color": PAL_GOLD, "life": 0.25})
+
+    def cast_hero_rally(self):
+        if self.game_over or self.paused or self.hero["skill_cd"] > 0:
+            return
+        cd_mult = 0.85 if "spell_cd" in self.perks else 1.0
+        self.hero["skill_cd"] = 0.0 if self.test_mode else 12.0 * cd_mult
+        self.hero_rally_timer = 4.0
+        hx, hy = self.hero["x"], self.hero["y"]
+        dmg = 60 + self.hero["level"] * 25
+        for e in list(self.enemies):
+            if (e["x"] - hx) ** 2 + (e["y"] - hy) ** 2 <= 110 * 110:
+                self._damage_enemy(e, dmg, self.hero)
+                if e["type"] != "boss":
+                    e["stun_timer"] = max(e["stun_timer"], 1.0)
+        self.effects.append({"kind": "ring", "x": hx, "y": hy, "r": 110, "color": PAL_GOLD, "life": 0.35})
+        self._spawn_particles(hx, hy, PAL_GOLD, 10)
+        self.floating_texts.append({"x": hx, "y": hy - 22, "text": "HERO RALLY!", "color": PAL_GOLD, "life": 0.9})
+        self.audio.play("skill", 0.05)
+        self.hud_dirty = True
+
     def on_canvas_click(self, event):
         if self.game_over:
             self.reset_game()
@@ -1695,6 +2055,18 @@ class DihDefenseApp:
         col = event.x // TILE
         row = event.y // TILE
         if not (0 <= col < COLS and 0 <= row < ROWS):
+            return
+
+        if self.moving_hero:
+            if self.special_tiles.get((col, row)) == "rock":
+                return
+            self.hero["x"] = col * TILE + TILE / 2
+            self.hero["y"] = row * TILE + TILE / 2
+            self.hero["move_cd"] = 0.0 if self.test_mode else 4.0
+            self.moving_hero = False
+            self._spawn_particles(self.hero["x"], self.hero["y"], HERO_DEFS[self.hero["type"]]["color"], 10)
+            self.audio.play("build", 0.05)
+            self.hud_dirty = True
             return
 
         for t in self.towers:
@@ -1717,8 +2089,43 @@ class DihDefenseApp:
                 self.floating_texts.append({"x": cx, "y": cy - 10, "text": "NEED 25G", "color": PAL_RED, "life": 0.7})
             return
 
+        if self.moving_tower:
+            mt = self.moving_tower
+            if (col, row) in self.path_tiles or self.special_tiles.get((col, row)) in ("rock", "ambient"):
+                return
+            if any(t["col"] == col and t["row"] == row for t in self.towers):
+                return
+            cost = self.get_move_cost(mt)
+            if self.gold < cost:
+                self.moving_tower = None
+                return
+            self.gold -= cost
+            nx, ny = col * TILE + TILE / 2, row * TILE + TILE / 2
+            dx, dy = nx - mt["x"], ny - mt["y"]
+            for key in ("ring_id", "base_id", "tur_id", "box_id", "lbl_id"):
+                if key in mt:
+                    self.canvas.move(mt[key], dx, dy)
+            old_bonus = mt.get("bonus")
+            new_bonus = self.special_tiles.get((col, row))
+            if old_bonus == "shrine":
+                mt["range"] /= 1.25
+            if new_bonus == "shrine":
+                mt["range"] *= 1.25
+            mt["range_sq"] = mt["range"] * mt["range"]
+            mt["col"], mt["row"] = col, row
+            mt["x"], mt["y"] = nx, ny
+            mt["bonus"] = new_bonus
+            self.moving_tower = None
+            self._spawn_particles(nx, ny, PAL_CYAN, 10)
+            self.floating_texts.append({"x": nx, "y": ny - 18, "text": "MOVED!", "color": PAL_CYAN, "life": 0.7})
+            self.audio.play("build", 0.05)
+            self.select_tower(mt)
+            self.hud_dirty = True
+            return
+
         if self.placing_type:
-            if (col, row) in self.path_tiles:
+            if (col, row) in self.path_tiles or self.special_tiles.get((col, row)) == "ambient":
+                return
                 return
             d = TOWER_DEFS[self.placing_type]
             if self.gold < d["cost"]:
@@ -1781,17 +2188,19 @@ class DihDefenseApp:
             "dist_traveled": dist_traveled, "dead": False, "reached": False
         })
 
-    def _damage_enemy(self, e, amount, source):
+    def _damage_enemy(self, e, amount, source, hero=None):
         if e["dead"] or e["reached"]:
             return
         is_crit = False
         if source:
-            if source["evo"] == "marksman":
+            if source.get("evo") == "marksman":
                 crit_chance = 0.40
             elif source["level"] >= 3:
                 crit_chance = min(0.35, 0.10 + source["level"] * 0.02)
             else:
                 crit_chance = 0.0
+            if "crit_mastery" in self.perks:
+                crit_chance += 0.06
             if crit_chance > 0 and random.random() < crit_chance:
                 amount *= 2.0
                 is_crit = True
@@ -1811,6 +2220,8 @@ class DihDefenseApp:
         e["hit_flash"] = 0.08
         if source:
             source["total_dmg"] += amount
+        if hero:
+            hero["total_dmg"] += amount
 
         if is_crit:
             self.floating_texts.append({"x": e["x"], "y": e["y"] - 18, "text": "CRIT!", "color": PAL_PINK, "life": 0.5})
@@ -1829,16 +2240,25 @@ class DihDefenseApp:
             self.gold += gold_gain
             self.score += round(gold_gain * 2 * mut_mult)
             self.wave_kills += 1
-            if self.wave_kills >= 25:
-                self._unlock("quartermaster", "QUARTERMASTER — 25 enemies defeated")
+            if not self.test_mode:
+                self.stats["total_kills"] += 1
+                if e["type"] == "boss":
+                    self.stats["bosses_slain"] += 1
+                self._check_stat_achievements()
             if len(self.towers) >= 5:
-                self._unlock("full_battery", "FULL BATTERY — 5 towers deployed")
+                self._unlock("full_battery")
             if self.score >= 5000:
+                self._unlock("high_roller")
+            if self.score >= 25000:
+                self._unlock("arcade_legend")
                 self._unlock("high_roller", "HIGH ROLLER — 5000 score")
             if self.score > self.best_score:
                 self.best_score = self.score
             if source:
                 source["kills"] += 1
+            if hero:
+                hero["kills"] += 1
+                self._grant_hero_xp(10)
             self._spawn_particles(e["x"], e["y"], e["color"], 6)
             self.floating_texts.append({"x": e["x"], "y": e["y"] - 10, "text": f"+{gold_gain}G", "color": PAL_GOLD, "life": 0.65})
             self.hud_dirty = True
@@ -1857,6 +2277,10 @@ class DihDefenseApp:
         mode = t["target_mode"]
         if mode == "First":
             in_range.sort(key=lambda it: it[1]["dist_traveled"], reverse=True)
+        elif mode == "Last":
+            in_range.sort(key=lambda it: it[1]["dist_traveled"])
+        elif mode == "Air First":
+            in_range.sort(key=lambda it: (it[1]["type"] == "bat", it[1]["dist_traveled"]), reverse=True)
         elif mode == "Strongest":
             in_range.sort(key=lambda it: it[1]["hp"], reverse=True)
         elif mode == "Weakest":
@@ -1890,12 +2314,80 @@ class DihDefenseApp:
         if self.overcharge_timer > 0:
             self.overcharge_timer = max(0.0, self.overcharge_timer - sim_dt)
             cd_ticked = True
+        if self.hero_rally_timer > 0:
+            self.hero_rally_timer = max(0.0, self.hero_rally_timer - sim_dt)
+            cd_ticked = True
+        if self.hero["skill_cd"] > 0:
+            self.hero["skill_cd"] = max(0.0, self.hero["skill_cd"] - sim_dt)
+            cd_ticked = True
+
+        # Hero movement & combat
+        h = self.hero
+        if h.get("flash", 0.0) > 0:
+            h["flash"] = max(0.0, h["flash"] - sim_dt)
+        hdx, hdy = h["tx"] - h["x"], h["ty"] - h["y"]
+        hdist = math.hypot(hdx, hdy)
+        if hdist > 2.0:
+            hstep = min(hdist, 145.0 * sim_dt)
+            h["x"] += (hdx / hdist) * hstep
+            h["y"] += (hdy / hdist) * hstep
+        h["cooldown"] = max(0.0, h["cooldown"] - sim_dt)
+        if h["cooldown"] <= 0 and self.enemies:
+            r_sq = h["range"] * h["range"]
+            in_r = [e for e in self.enemies if (e["x"] - h["x"]) ** 2 + (e["y"] - h["y"]) ** 2 <= r_sq]
+            if in_r:
+                tgt = max(in_r, key=lambda e: e["dist_traveled"])
+                h["cooldown"] = 1.0 / h["fire_rate"]
+                h["flash"] = 0.08
+                prev_kills = h["kills"]
+                self._damage_enemy(tgt, h["damage"], h)
+                self.effects.append({"kind": "beam", "x1": h["x"], "y1": h["y"], "x2": tgt["x"], "y2": tgt["y"], "color": PAL_GOLD, "life": 0.10})
+                if h["kills"] > prev_kills:
+                    h["xp"] += 15 * (h["kills"] - prev_kills)
+                    while h["xp"] >= h["xp_next"]:
+                        h["xp"] -= h["xp_next"]
+                        h["level"] += 1
+                        h["xp_next"] = round(h["xp_next"] * 1.4)
+                        h["damage"] += 8
+                        self.floating_texts.append({"x": h["x"], "y": h["y"] - 22, "text": f"HERO LV.{h['level']}!", "color": PAL_CYAN, "life": 1.0})
+
+        h = self.hero
+        h["anim_t"] += dt
+        if h["skill_cd"] > 0:
+            h["skill_cd"] = max(0.0, h["skill_cd"] - sim_dt)
+            cd_ticked = True
+        if h["move_cd"] > 0:
+            h["move_cd"] = max(0.0, h["move_cd"] - sim_dt)
+            cd_ticked = True
+        h["cooldown"] = max(0.0, h["cooldown"] - sim_dt)
+        if h["cooldown"] <= 0 and self.enemies:
+            hr_sq = h["range_sq"]
+            in_rng = [e for e in self.enemies if (e["x"] - h["x"]) ** 2 + (e["y"] - h["y"]) ** 2 <= hr_sq]
+            if in_rng:
+                in_rng.sort(key=lambda e: e["dist_traveled"], reverse=True)
+                h["cooldown"] = 1.0 / h["fire_rate"]
+                if h["type"] == "paladin":
+                    for tgt in in_rng[:3]:
+                        self._damage_enemy(tgt, h["damage"], None, hero=h)
+                    self.effects.append({"kind": "ring", "x": h["x"], "y": h["y"], "r": h["range"] * 0.7, "color": PAL_GOLD, "life": 0.16})
+                    self.audio.play("shoot", 0.14)
+                else:
+                    self.projectiles.append({
+                        "x": h["x"], "y": h["y"], "target": in_rng[0],
+                        "speed": 560, "damage": h["damage"],
+                        "splash": 0, "slow": 0.0, "slow_dur": 0.0, "stun": 0.0, "shatter": False,
+                        "color": PAL_LIME, "source": None, "hero": h
+                    })
+                    self.audio.play("shoot", 0.14)
 
         if self.gold_mine_lv > 0 and self.wave_active:
             self.mine_timer += sim_dt
             if self.mine_timer >= 2.0:
                 self.mine_timer -= 2.0
-                self.gold += self.gold_mine_lv * 4
+                mine_gain = self.gold_mine_lv * 4
+                if "mine_efficiency" in self.perks:
+                    mine_gain = round(mine_gain * 1.25)
+                self.gold += mine_gain
                 self.hud_dirty = True
 
         if self.castle_archer_lv > 0 and self.enemies:
@@ -2030,7 +2522,8 @@ class DihDefenseApp:
                 ang = math.atan2(primary["y"] - t["y"], primary["x"] - t["x"])
                 t["angle"] = ang
                 t["turret_idx"] = round((ang % math.tau) / math.tau * 16) % 16
-                t_rate_mult = rate_mult * (1.22 if self._is_beacon_buffed(t) else 1.0)
+                rally_mult = 1.25 if (self.hero_rally_timer > 0 and (t["x"] - self.hero["x"]) ** 2 + (t["y"] - self.hero["y"]) ** 2 <= 150 * 150) else 1.0
+                t_rate_mult = rate_mult * (1.22 if self._is_beacon_buffed(t) else 1.0) * rally_mult
                 t["cooldown"] = 1.0 / (t["fire_rate"] * t_rate_mult)
                 t["flash"] = 0.07
                 d = TOWER_DEFS[t["type"]]
@@ -2132,7 +2625,7 @@ class DihDefenseApp:
                     if p["slow"] == 0:
                         self.audio.play("boom", 0.12)
                 else:
-                    self._damage_enemy(tgt, p["damage"], p["source"])
+                    self._damage_enemy(tgt, p["damage"], p["source"], hero=p.get("hero"))
             else:
                 p["x"] += (dx / dist) * step
                 p["y"] += (dy / dist) * step
@@ -2153,11 +2646,19 @@ class DihDefenseApp:
 
         if self.wave_active and not self.spawn_queue and not self.enemies:
             self.wave_active = False
+            self._grant_hero_xp(25)
             wave_bonus = 25 + self.wave * 6 + self.gold_mine_lv * 10
+            if "mine_efficiency" in self.perks:
+                wave_bonus = round(wave_bonus * 1.25)
             if not self.wave_leaked:
                 wave_bonus += max(5, round(wave_bonus * 0.2))
                 self.banner_text = f"PERFECT WAVE! +{wave_bonus}G"
                 self.banner_timer = 2.0
+                if not self.test_mode:
+                    self.stats["perfect_waves"] += 1
+                    self._check_stat_achievements()
+            if self.wave >= 25:
+                self._unlock("endless_survivor")
             self.gold += wave_bonus
             if self.wave >= 10:
                 self._unlock("hold_the_line", "HOLD THE LINE — wave 10 survived")
@@ -2264,11 +2765,28 @@ class DihDefenseApp:
             c.move("tower", dx, dy)
             self.last_shake_offset = (ox, oy)
 
-        # Placement grid overlay when building
-        if self.placing_type:
+        # Animated ambient tiles (water / oasis / lava)
+        biome = self._active_stage().get("biome", "emerald")
+        amb_phase = self.portal_anim_t * 3.0
+        for (acol, arow), asp in self.special_tiles.items():
+            if asp != "ambient":
+                continue
+            ax0, ay0 = acol * TILE + ox, arow * TILE + oy
+            if biome == "volcanic":
+                base_c, rip_c = "#b13e53", "#ffcd75"
+            elif biome == "desert":
+                base_c, rip_c = "#2b9eb3", "#73eff7"
+            else:
+                base_c, rip_c = "#245b9a", "#73eff7"
+            c.create_rectangle(ax0 + 4, ay0 + 4, ax0 + TILE - 4, ay0 + TILE - 4, fill=base_c, outline=PAL_DARK, width=2, tags="dyn")
+            rw = 8 + int(4 * math.sin(amb_phase + acol + arow))
+            c.create_oval(ax0 + TILE / 2 - rw, ay0 + TILE / 2 - 4, ax0 + TILE / 2 + rw, ay0 + TILE / 2 + 4, outline=rip_c, width=1, tags="dyn")
+
+        # Placement grid overlay when building or moving
+        if self.placing_type or self.moving_tower:
             for col in range(COLS):
                 for row in range(ROWS):
-                    if (col, row) not in self.path_tiles and self.special_tiles.get((col, row)) != "rock":
+                    if (col, row) not in self.path_tiles and self.special_tiles.get((col, row)) not in ("rock", "ambient"):
                         c.create_rectangle(col * TILE + ox, row * TILE + oy, (col + 1) * TILE + ox, (row + 1) * TILE + oy,
                                            outline="#2e4a44", width=1, tags="dyn")
 
@@ -2296,12 +2814,20 @@ class DihDefenseApp:
                 ty_tip = cy - 30 if row > 0 else cy + 30
                 c.create_rectangle(cx - 64, ty_tip - 8, cx + 64, ty_tip + 8, fill=PAL_DARK, outline=tip_col, tags="dyn")
                 c.create_text(cx, ty_tip, text=tip_txt, fill=tip_col, font=("Consolas", 8, "bold"), tags="dyn")
-            elif self.placing_type:
-                d = TOWER_DEFS[self.placing_type]
-                occ = any(t["col"] == col and t["row"] == row for t in self.towers)
-                blocked = (col, row) in self.path_tiles or spec == "rock"
-                ok = not occ and not blocked and self.gold >= d["cost"]
-                rng = d["range"] * (1.25 if spec == "shrine" else 1.0)
+            elif self.placing_type or self.moving_tower:
+                if self.moving_tower:
+                    mt = self.moving_tower
+                    occ = any(t["col"] == col and t["row"] == row for t in self.towers)
+                    blocked = (col, row) in self.path_tiles or spec in ("rock", "ambient")
+                    ok = not occ and not blocked and self.gold >= self.get_move_cost(mt)
+                    base_rng = mt["range"] / (1.25 if mt.get("bonus") == "shrine" else 1.0)
+                    rng = base_rng * (1.25 if spec == "shrine" else 1.0)
+                else:
+                    d = TOWER_DEFS[self.placing_type]
+                    occ = any(t["col"] == col and t["row"] == row for t in self.towers)
+                    blocked = (col, row) in self.path_tiles or spec in ("rock", "ambient")
+                    ok = not occ and not blocked and self.gold >= d["cost"]
+                    rng = d["range"] * (1.25 if spec == "shrine" else 1.0)
                 c.create_rectangle(col * TILE + ox, row * TILE + oy, (col + 1) * TILE + ox, (row + 1) * TILE + oy,
                                    outline=PAL_CYAN if ok else PAL_RED, width=2, tags="dyn")
                 c.create_oval(cx - rng, cy - rng, cx + rng, cy + rng,
@@ -2311,6 +2837,21 @@ class DihDefenseApp:
             t = self.selected_tower
             r = t["range"]
             c.create_oval(t["x"] - r + ox, t["y"] - r + oy, t["x"] + r + ox, t["y"] + r + oy, outline="#ffffff", dash=(4, 4), width=2, tags="dyn")
+
+        # Hero Commander rendering
+        h = self.hero
+        hdef = HERO_DEFS[h["type"]]
+        hf = int(h["anim_t"] * 3.0) % 2
+        hx, hy = h["x"] + ox, h["y"] + oy
+        if self.moving_hero:
+            hr = h["range"]
+            c.create_oval(hx - hr, hy - hr, hx + hr, hy + hr, outline=hdef["color"], dash=(4, 4), width=2, tags="dyn")
+        c.create_oval(hx - 18, hy - 18, hx + 18, hy + 18, outline=hdef["color"], width=2, tags="dyn")
+        hspr = f"hero_{h['type']}_{hf}"
+        if hspr in self.sprites:
+            c.create_image(hx, hy, image=self.sprites[hspr], tags="dyn")
+        c.create_rectangle(hx - 12, hy + 12, hx + 12, hy + 22, fill=PAL_DARK, outline=hdef["color"], tags="dyn")
+        c.create_text(hx, hy + 17, text=f"H{h['level']}", fill=hdef["color"], font=("Consolas", 7, "bold"), tags="dyn")
 
         for t in self.towers:
             if t["drawn_tur_idx"] != t["turret_idx"]:
@@ -2390,6 +2931,25 @@ class DihDefenseApp:
 
         if self.crt_enabled and "crt_overlay" in self.sprites:
             c.create_image(0, 0, image=self.sprites["crt_overlay"], anchor="nw", tags="dyn")
+
+        # Hero Commander
+        h = self.hero
+        hx, hy = h["x"] + ox, h["y"] + oy
+        if self.hero_rally_timer > 0:
+            c.create_oval(hx - 150, hy - 150, hx + 150, hy + 150, outline=PAL_GOLD, dash=(4, 4), tags="dyn")
+        c.create_oval(hx - 13, hy + 6, hx + 13, hy + 14, fill="#0e101c", outline="", tags="dyn")
+        c.create_oval(hx - 12, hy - 12, hx + 12, hy + 12, fill="#2e4d8f", outline=PAL_GOLD, width=2, tags="dyn")
+        c.create_rectangle(hx - 5, hy - 5, hx + 5, hy + 5, fill=PAL_CYAN if h.get("flash", 0.0) > 0 else PAL_GOLD, outline="", tags="dyn")
+        c.create_text(hx, hy - 19, text=f"H.LV{h['level']}", fill=PAL_GOLD, font=("Consolas", 8, "bold"), tags="dyn")
+
+        # Screen-edge danger pulse when HP <= 5 or enemy near Keep
+        kx, ky = self.waypoints[-1]
+        near_keep = any((e["x"] - kx) ** 2 + (e["y"] - ky) ** 2 <= (TILE * 2) ** 2 for e in self.enemies)
+        if (self.hp <= 5 or near_keep) and not self.game_over:
+            pulse = (math.sin(self.portal_anim_t * 6.0) + 1.0) * 0.5
+            if pulse > 0.25:
+                pw = 3 + int(pulse * 4)
+                c.create_rectangle(2, 2, CANVAS_W - 2, CANVAS_H - 2, outline=PAL_RED, width=pw, tags="dyn")
 
         if active_boss:
             bx1, by1, bx2, by2 = CANVAS_W / 2 - 210, 12, CANVAS_W / 2 + 210, 34

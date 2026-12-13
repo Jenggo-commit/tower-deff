@@ -26,8 +26,11 @@ PAL_CYAN = "#73eff7"
 PAL_PURPLE = "#c084fc"
 
 FONT_HUD = ("Consolas", 10, "bold")
-FONT_BTN = ("Consolas", 9, "bold")
-FONT_TITLE = ("Consolas", 9, "bold")
+FONT_BTN = ("Segoe UI", 9, "bold")
+FONT_TITLE = ("Segoe UI", 9, "bold")
+FONT_HERO = ("Segoe UI", 22, "bold")
+FONT_ACTION = ("Segoe UI", 10, "bold")
+FONT_SMALL = ("Consolas", 8)
 
 STAGES = [
     {
@@ -63,11 +66,31 @@ STAGES = [
 ]
 
 PERK_DEFS = [
-    {"id": "start_gold",    "name": "TREASURY",      "cost": 1, "desc": "+25 Starting Gold every run"},
-    {"id": "tower_range",   "name": "EAGLE EYE",     "cost": 2, "desc": "+8% Range for all towers"},
-    {"id": "spell_cd",      "name": "ARCANE FLOW",   "cost": 2, "desc": "-15% Spell Cooldowns"},
-    {"id": "bastion_armor", "name": "IRON KEEP",     "cost": 2, "desc": "+5 Max Bastion HP"},
-    {"id": "bounty",        "name": "BOUNTY HUNTER", "cost": 2, "desc": "+10% Kill Gold"},
+    {"id": "start_gold",      "name": "TREASURY",          "cost": 1, "desc": "+25 Starting Gold every run"},
+    {"id": "tower_range",     "name": "EAGLE EYE",         "cost": 2, "desc": "+8% Range for all towers"},
+    {"id": "spell_cd",        "name": "ARCANE FLOW",       "cost": 2, "desc": "-15% Spell Cooldowns"},
+    {"id": "bastion_armor",   "name": "IRON KEEP",         "cost": 2, "desc": "+5 Max Bastion HP"},
+    {"id": "bounty",          "name": "BOUNTY HUNTER",     "cost": 2, "desc": "+10% Kill Gold"},
+    {"id": "crit_mastery",    "name": "KEEN STRIKES",      "cost": 2, "desc": "+6% Global Crit Chance"},
+    {"id": "evo_discount",    "name": "MASTER BLUEPRINTS", "cost": 2, "desc": "-15% Lv.5 Evolution Cost"},
+    {"id": "mine_efficiency", "name": "DEEP VEINS",        "cost": 2, "desc": "+25% Gold Mine & Wave Bonus"},
+    {"id": "fast_start",      "name": "ROYAL GUARD",       "cost": 3, "desc": "Start every run with Keep Bows Lv.1"},
+]
+
+ACHIEVEMENT_DEFS = [
+    {"id": "quartermaster",    "name": "QUARTERMASTER",     "desc": "Defeat 25 enemies",                  "reward": 1, "stat": "total_kills",         "target": 25},
+    {"id": "undead_slayer",    "name": "UNDEAD SLAYER",     "desc": "Defeat 500 enemies",                 "reward": 2, "stat": "total_kills",         "target": 500},
+    {"id": "full_battery",     "name": "FULL BATTERY",      "desc": "Deploy 5 towers in one run",         "reward": 1, "stat": None,                  "target": 5},
+    {"id": "high_roller",      "name": "HIGH ROLLER",       "desc": "Reach 5,000 score in a run",         "reward": 1, "stat": None,                  "target": 5000},
+    {"id": "arcade_legend",    "name": "ARCADE LEGEND",     "desc": "Reach 25,000 score in a run",        "reward": 2, "stat": None,                  "target": 25000},
+    {"id": "hold_the_line",    "name": "HOLD THE LINE",     "desc": "Survive Wave 10",                    "reward": 1, "stat": None,                  "target": 10},
+    {"id": "endless_survivor", "name": "ENDLESS SURVIVOR",  "desc": "Reach Wave 25",                      "reward": 2, "stat": None,                  "target": 25},
+    {"id": "boss_hunter",      "name": "BOSS HUNTER",       "desc": "Slay 5 Boss Titans",                 "reward": 2, "stat": "bosses_slain",        "target": 5},
+    {"id": "master_architect", "name": "MASTER ARCHITECT",  "desc": "Unlock 3 Lv.5 Evolutions",           "reward": 1, "stat": "evolutions_unlocked", "target": 3},
+    {"id": "untouchable",      "name": "UNTOUCHABLE",       "desc": "Clear 5 Perfect Waves",              "reward": 1, "stat": "perfect_waves",       "target": 5},
+    {"id": "stage_clear",      "name": "ROAD WARDEN",       "desc": "Clear any stage",                    "reward": 1, "stat": None,                  "target": 1},
+    {"id": "grand_marshal",    "name": "GRAND MARSHAL",     "desc": "Earn Gold Medal on all 3 stages",    "reward": 3, "stat": None,                  "target": 3},
+    {"id": "daredevil",        "name": "DAREDEVIL",         "desc": "Clear a stage with a Mutator active","reward": 2, "stat": "mutator_clears",      "target": 1},
 ]
 
 MUTATOR_DEFS = [
@@ -146,4 +169,29 @@ ENEMY_DEFS = {
 }
 
 BOSS_NAMES = ["IRON GOLEM", "DREAD KNIGHT", "CYBER WYRM", "ABYSS TITAN", "OMEGA REX"]
-TARGET_MODES = ["First", "Strongest", "Closest", "Weakest"]
+TARGET_MODES = ["First", "Strongest", "Closest", "Weakest", "Air First", "Last"]
+
+HERO_DEFS = {
+    "paladin": {
+        "name": "SIR GIDEON",
+        "title": "Paladin",
+        "color": PAL_GOLD,
+        "range": 95,
+        "damage": 34,
+        "fire_rate": 1.15,
+        "active_name": "DIVINE SLAM",
+        "active_cd": 16.0,
+        "desc": "Shockwave cleave (3x targets). [R] Stuns & heals +1 HP.",
+    },
+    "ranger": {
+        "name": "VEX",
+        "title": "Arcane Ranger",
+        "color": PAL_LIME,
+        "range": 210,
+        "damage": 28,
+        "fire_rate": 1.65,
+        "active_name": "ARROW STORM",
+        "active_cd": 14.0,
+        "desc": "Long-range arcane bolts. [R] Fires 8 rapid bolts.",
+    },
+}
