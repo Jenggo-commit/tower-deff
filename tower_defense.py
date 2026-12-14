@@ -1,3 +1,4 @@
+import datetime
 import json
 import math
 import os
@@ -52,7 +53,7 @@ from game_defs import (
 )
 
 
-APP_VERSION = "v1.0.0"
+APP_VERSION = "v1.1.1"
 UPDATE_API_URL = "https://api.github.com/repos/Jenggo-commit/tower-deff/releases/latest"
 UPDATE_PAGE_URL = "https://github.com/Jenggo-commit/tower-deff/releases/latest"
 
@@ -70,6 +71,9 @@ class DihDefenseApp:
         self.best_score = 0
         self.medals = {}       # stage_id str -> "GOLD" | "SILVER" | "BRONZE"
         self.achievements = []
+        self.daily_streak = 0
+        self.last_daily_date = ""
+        self.playing_daily = False
         self.stats = {
             "total_kills": 0,
             "bosses_slain": 0,
@@ -169,6 +173,8 @@ class DihDefenseApp:
                     self.best_score = int(data.get("best_score", 0))
                     self.medals = data.get("medals", {})
                     self.achievements = data.get("achievements", [])
+                    self.daily_streak = int(data.get("daily_streak", 0))
+                    self.last_daily_date = data.get("last_daily_date", "")
                     loaded_stats = data.get("stats", {})
                     for k in self.stats:
                         self.stats[k] = int(loaded_stats.get(k, 0))
@@ -187,6 +193,8 @@ class DihDefenseApp:
                     "best_score": self.best_score,
                     "medals": self.medals,
                     "achievements": self.achievements,
+                    "daily_streak": self.daily_streak,
+                    "last_daily_date": self.last_daily_date,
                     "stats": self.stats,
                     "perks": sorted(self.perks),
                     "custom_map": self.custom_map,
@@ -373,6 +381,10 @@ class DihDefenseApp:
         self.btn_trophies = tk.Button(act_row, text="TROPHIES", bg=menu_btn, fg=PAL_GOLD, font=FONT_ACTION,
                                       relief=tk.RAISED, bd=3, padx=10, pady=6, command=self.show_achievements)
         self.btn_trophies.pack(side=tk.LEFT, padx=(0, 4))
+
+        self.btn_daily = tk.Button(act_row, text="DAILY", bg="#713f12", fg=PAL_GOLD, font=FONT_ACTION,
+                                   relief=tk.RAISED, bd=3, padx=10, pady=6, command=self.launch_daily_challenge)
+        self.btn_daily.pack(side=tk.LEFT, padx=(0, 4))
 
         tk.Button(act_row, text="QUIT", bg=PAL_RED, fg=PAL_TEXT, font=FONT_ACTION,
                   relief=tk.RAISED, bd=3, padx=14, pady=6, command=self._on_close).pack(side=tk.RIGHT)
@@ -804,6 +816,11 @@ class DihDefenseApp:
         self.btn_tech_tree.config(text=f"PERKS ({self._available_stars()}★)")
         unlocked_cnt = sum(1 for a in ACHIEVEMENT_DEFS if a["id"] in self.achievements)
         self.btn_trophies.config(text=f"TROPHIES {unlocked_cnt}/{len(ACHIEVEMENT_DEFS)}")
+        today_str = datetime.date.today().isoformat()
+        if self.last_daily_date == today_str:
+            self.btn_daily.config(text=f"DAILY:DONE ({self.daily_streak}🔥)", bg=PAL_GREEN, fg=PAL_DARK)
+        else:
+            self.btn_daily.config(text=f"DAILY ({self.daily_streak}🔥)", bg="#713f12", fg=PAL_GOLD)
         self.btn_mutators.config(
             text=f"MUTATORS:{len(self.mutators)}",
             bg=PAL_PINK if self.mutators else "#333c57",
@@ -828,11 +845,31 @@ class DihDefenseApp:
         self.audio.play_bgm("bgm_title")
 
     def launch_stage(self, custom: bool = False):
+        self.playing_daily = False
         self.playing_custom = bool(custom and self.custom_map)
         self.menu_frame.pack_forget()
         self.game_frame.pack(fill=tk.BOTH, expand=True)
         self.screen = "game"
         self.reset_game()
+        self.audio.play_bgm("bgm_battle")
+
+    def launch_daily_challenge(self):
+        today_str = datetime.date.today().isoformat()
+        rng = random.Random(f"dih-daily-{today_str}")
+        self.selected_stage_idx = rng.randrange(len(STAGES))
+        self.playing_custom = False
+        self.playing_daily = True
+        self.endless_mode = False
+        self.test_mode = False
+        self.test_start_wave = 1
+        mut_ids = [m["id"] for m in MUTATOR_DEFS]
+        self.mutators = set(rng.sample(mut_ids, k=rng.choice([1, 2])))
+        self.menu_frame.pack_forget()
+        self.game_frame.pack(fill=tk.BOTH, expand=True)
+        self.screen = "game"
+        self.reset_game()
+        self.banner_text = f"DAILY CHALLENGE ({today_str})"
+        self.banner_timer = 3.0
         self.audio.play_bgm("bgm_battle")
 
     def save_and_exit_to_menu(self):
@@ -1183,13 +1220,14 @@ class DihDefenseApp:
     def _generate_map_features(self):
         self.tile_variant = {}
         self.special_tiles = {}
+        rng = random.Random(f"dih-map-{datetime.date.today().isoformat()}") if self.playing_daily else random
         candidates = []
         for r in range(ROWS):
             for c in range(COLS):
                 if (c, r) not in self.path_tiles:
                     self.tile_variant[(c, r)] = 1 if (c * 7 + r * 13) % 3 != 0 else 2
                     candidates.append((c, r))
-        random.shuffle(candidates)
+        rng.shuffle(candidates)
         for pos in candidates[:3]:
             self.special_tiles[pos] = "shrine"
         for pos in candidates[3:6]:
@@ -2673,6 +2711,15 @@ class DihDefenseApp:
             goal = stg["goal_wave"]
             if not self.endless_mode and self.wave >= goal and not self.game_over:
                 self.stage_victory = True
+                if self.playing_daily and not self.test_mode:
+                    today = datetime.date.today()
+                    today_str = today.isoformat()
+                    yesterday_str = (today - datetime.timedelta(days=1)).isoformat()
+                    if self.last_daily_date != today_str:
+                        self.daily_streak = self.daily_streak + 1 if self.last_daily_date == yesterday_str else 1
+                        self.last_daily_date = today_str
+                        self.banner_text = f"DAILY CLEARED! STREAK: {self.daily_streak}!"
+                        self.banner_timer = 3.2
                 self._unlock("stage_clear", "ROAD WARDEN — a stage cleared")
                 medal = "GOLD" if self.hp >= 18 else ("SILVER" if self.hp >= 10 else "BRONZE")
                 if not self.playing_custom:
@@ -3014,14 +3061,23 @@ class DihDefenseApp:
         now = time.perf_counter()
         dt = min(0.05, now - self.last_tick)
         self.last_tick = now
-        if self.screen == "menu":
-            self._draw_menu_bg(dt)
+        try:
+            if self.screen == "menu":
+                self._draw_menu_bg(dt)
+                self.root.after(33, self._tick)
+            else:
+                self._update(dt)
+                self._draw()
+                elapsed_ms = int((time.perf_counter() - now) * 1000)
+                self.root.after(max(4, 22 - elapsed_ms), self._tick)
+        except Exception as exc:
+            try:
+                with open(os.path.join(BASE_DIR, "crash.log"), "a", encoding="utf-8") as f:
+                    import traceback
+                    f.write(traceback.format_exc() + "\n")
+            except Exception:
+                pass
             self.root.after(33, self._tick)
-        else:
-            self._update(dt)
-            self._draw()
-            elapsed_ms = int((time.perf_counter() - now) * 1000)
-            self.root.after(max(4, 22 - elapsed_ms), self._tick)
 
 
 if __name__ == "__main__":
